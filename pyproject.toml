@@ -1,0 +1,12 @@
+[project]
+name = "unet-seg"
+version = "0.1.0"
+description = "2D U-Net segmentation on the LGG brain-MRI dataset"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "requires_data: needs the LGG dataset extracted under data/kaggle_3m",
+]
