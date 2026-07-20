@@ -1,0 +1,33 @@
+# Data and model weights — never committed. See README for how to fetch.
+data/
+models/
+*.pt
+*.pth
+*.ckpt
+
+# Kaggle credentials — must never enter a public repo
+kaggle.json
+.kaggle/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Logs from the inference service
+logs/
+*.log
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
