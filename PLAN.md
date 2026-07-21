@@ -108,6 +108,10 @@ as a final result would overstate.
 5. **Augmentation** (flips, small rotations) — 88 training patients is not many.
 6. Failure-mode review: which val patients score worst, and whether the errors
    are false positives on empty slices or missed small lesions.
+7. **Cosmetic, deferred 2026-07-21:** Starlette warns that `httpx` with
+   `TestClient` is deprecated in favour of `httpx2`. The suite passes; this is a
+   warning, not a failure. Noted so it is not rediscovered as a surprise when it
+   eventually becomes an error.
 
 ## Reproducing
 

@@ -1,0 +1,25 @@
+# Runtime dependencies for the inference service only.
+#
+# Deliberately narrower than requirements.txt, which carries the training and
+# analysis stack (pandas, scikit-learn, matplotlib, kaggle, torchvision). None
+# of that is reachable from the service: app.py imports model, data and the
+# service package, and data.py needs only numpy, torch and pillow. Shipping the
+# training stack in the serving image would add hundreds of MB of code that can
+# never run, and every dependency in an image is something to patch.
+#
+# Pinned because this file builds a deployment artefact -- an image that
+# silently changes behaviour between builds is not reproducible.
+#
+# Install torch from the CPU index, not PyPI:
+#     pip install --index-url https://download.pytorch.org/whl/cpu -r requirements-service.txt
+# The default PyPI wheel bundles the CUDA runtime (~2 GB of nvidia-* packages)
+# which is dead weight here -- the service resolves to CPU in a container and
+# does not auto-select a GPU.
+
+torch==2.13.0
+numpy==2.5.1
+pillow==12.3.0
+
+fastapi==0.139.2
+uvicorn[standard]==0.51.0
+python-multipart==0.0.32
