@@ -88,7 +88,8 @@ monitoring stack, no CI/CD. One honest container, not a half-built platform.
 ## Layout
 
 ```
-src/unet_seg/   importable package: data, model, train, eval, service
+src/unet_seg/   importable package: data (loading, split, preprocessing),
+                model (U-Net), train (loop, loss, metrics)
 notebooks/      exploration, numbered and dated
 configs/        training/inference config
 data/           gitignored — see fetch instructions above

@@ -32,6 +32,63 @@ FLAIR_CHANNEL = 1
 _SLICE_RE = re.compile(r"_(\d+)\.tif$")
 
 
+def preprocess_flair(image: np.ndarray, source: str | None = None) -> torch.Tensor:
+    """One decoded slice array -> the model's input tensor, ``(1, H, W)`` float32.
+
+    **This is the single definition of the model's input contract.** The
+    training dataset calls it and so does the inference service; neither
+    reimplements it. Train/serve preprocessing skew is the failure mode where a
+    model silently produces nonsense because it is fed something subtly
+    different from what it learned on, and it does not announce itself — the
+    only durable defence is that there is exactly one code path, not two that
+    are meant to agree. Do not inline any part of this anywhere else.
+
+    Deliberately **stateless**: the scaling is a fixed ``/255``, not a mean/std
+    fitted on the training split, and there is no resizing. Nothing here depends
+    on which data the function has seen, so there are no statistics that would
+    have to be persisted alongside a checkpoint and kept in sync with it. If a
+    fitted normalisation is ever introduced, that stops being true and the
+    statistics become part of the checkpoint.
+
+    ``source`` is used only to name the offending file in error messages; it has
+    no effect on the returned tensor.
+
+    Raises:
+        ValueError: if the array is not an ``(H, W, C>=2)`` ``uint8`` image.
+    """
+    where = f" at {source}" if source else ""
+
+    if image.ndim != 3:
+        # Grayscale is rejected rather than guessed at. A single-channel upload
+        # *might* be FLAIR, but it might equally be a rendered or pre-extracted
+        # slice, and treating one as the other is precisely the silent skew this
+        # function exists to prevent. Callers that genuinely have bare FLAIR
+        # should say so explicitly rather than rely on an inference here.
+        raise ValueError(
+            f"expected a 3-dimensional (H, W, C) image, got shape "
+            f"{image.shape}{where}; single-channel input is not accepted "
+            f"because its channel meaning is ambiguous"
+        )
+    if image.shape[2] < FLAIR_CHANNEL + 1:
+        raise ValueError(
+            f"expected at least {FLAIR_CHANNEL + 1} channels to read FLAIR from "
+            f"index {FLAIR_CHANNEL}, got shape {image.shape}{where}"
+        )
+    if image.dtype != np.uint8:
+        # The /255 below only means "scale to [0, 1]" for 8-bit input. A 16-bit
+        # TIFF would sail through it and produce values up to ~257, far outside
+        # anything the model was trained on, with no error raised anywhere. The
+        # LGG data is uniformly uint8, so this costs training nothing.
+        raise ValueError(
+            f"expected uint8 pixel data, got {image.dtype}{where}; the /255 "
+            f"scaling below is only correct for 8-bit input"
+        )
+
+    flair = image[:, :, FLAIR_CHANNEL].astype(np.float32) / 255.0
+    # (1, H, W) — single channel, as the model expects.
+    return torch.from_numpy(flair).unsqueeze(0)
+
+
 @dataclass(frozen=True)
 class SlicePair:
     """One MRI slice and its mask, tagged with the patient it came from."""
@@ -150,24 +207,20 @@ class LGGSegmentationDataset(Dataset):
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         pair = self.slices[index]
 
-        image = np.asarray(Image.open(pair.image_path))
-        if image.ndim != 3 or image.shape[2] < FLAIR_CHANNEL + 1:
-            raise ValueError(
-                f"expected 3-channel image, got shape {image.shape} at {pair.image_path}"
-            )
-        flair = image[:, :, FLAIR_CHANNEL].astype(np.float32) / 255.0
+        # Delegates to the shared contract — see `preprocess_flair`. The
+        # inference service enters the same function from the other side.
+        flair = preprocess_flair(
+            np.asarray(Image.open(pair.image_path)), source=str(pair.image_path)
+        )
 
         mask = np.asarray(Image.open(pair.mask_path))
-        if mask.shape != flair.shape:
+        if mask.shape != tuple(flair.shape[-2:]):
             raise ValueError(
                 f"mask/image shape mismatch at {pair.image_path}: "
-                f"{mask.shape} vs {flair.shape}"
+                f"{mask.shape} vs {tuple(flair.shape[-2:])}"
             )
         # Source masks are 0/255; anything non-zero is foreground.
         binary_mask = (mask > 0).astype(np.float32)
 
         # (1, H, W) — single channel, as the model expects.
-        return (
-            torch.from_numpy(flair).unsqueeze(0),
-            torch.from_numpy(binary_mask).unsqueeze(0),
-        )
+        return flair, torch.from_numpy(binary_mask).unsqueeze(0)
