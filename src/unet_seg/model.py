@@ -20,6 +20,14 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+# Probability above which a pixel is called foreground. Lives here because it is
+# part of how this model's output becomes a decision, not a property of any one
+# caller. The validation metric and the inference service both read it from
+# here, so a served mask is produced by the same rule the reported Dice was
+# computed under -- if these two ever drifted apart, the number in the README
+# would silently stop describing what the service does.
+MASK_THRESHOLD = 0.5
+
 
 class DoubleConv(nn.Module):
     """(conv 3x3 -> BN -> ReLU) x 2 — the repeating unit of both paths."""

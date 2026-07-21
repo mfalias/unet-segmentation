@@ -1,8 +1,15 @@
-"""Minimal training loop for the U-Net on the LGG FLAIR subset.
+"""Training loop for the U-Net on the LGG FLAIR dataset.
 
-Scope, stated plainly: this exists to prove the pipeline runs end to end and the
-loss goes down. There is no augmentation, no LR schedule, no early stopping and
-no checkpoint selection. The numbers it prints are not results.
+Scope, stated plainly. Present: class balancing (a weighted sampler over slices
+plus a positive-class weight in the loss), pooled Dice/IoU on a patient-level
+validation split, and best-val-Dice checkpoint selection -- which is load
+bearing rather than a nicety, because with no LR schedule the curve is noisy
+enough that the final epoch is not reliably the best one.
+
+Absent: augmentation, LR schedule, gradient clipping, early stopping, and any
+held-out test split. The validation split is used to select the checkpoint, so
+the numbers this produces are real measurements but not a clean generalisation
+estimate. See PLAN.md for the full run and its caveats.
 
 Run it on the 5-patient debug subset (the package is not installed; `src` goes
 on the path the same way `pyproject.toml` puts it there for pytest):
@@ -30,7 +37,7 @@ from unet_seg.data import (
     discover_patients,
     patient_level_split,
 )
-from unet_seg.model import UNet
+from unet_seg.model import MASK_THRESHOLD, UNet
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data" / "kaggle_3m"
 
@@ -124,7 +131,9 @@ class SegmentationMetrics:
     prediction_sum: float = 0.0
     target_sum: float = 0.0
 
-    def update(self, logits: torch.Tensor, targets: torch.Tensor, threshold: float = 0.5) -> None:
+    def update(
+        self, logits: torch.Tensor, targets: torch.Tensor, threshold: float = MASK_THRESHOLD
+    ) -> None:
         predictions = (torch.sigmoid(logits) > threshold).float()
         self.intersection += float((predictions * targets).sum())
         self.prediction_sum += float(predictions.sum())
