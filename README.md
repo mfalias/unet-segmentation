@@ -3,8 +3,10 @@
 2D U-Net for FLAIR abnormality segmentation on the LGG brain-MRI dataset, with a
 containerised FastAPI inference endpoint.
 
-**Status: in progress.** Nothing below is a result yet — this README will carry
-real numbers or say plainly that it doesn't.
+**Status: in progress.** The segmentation model trains and produces preliminary
+numbers (see [Results](#results)); the inference service is not built. Figures
+below are marked preliminary where they are, and the caveats are stated with
+them rather than left implied.
 
 ## Problem
 
@@ -38,8 +40,41 @@ or presented as this project's work.
 
 ## Results
 
-Not yet measured. Will report Dice and IoU on the held-out patient split,
-including failure modes.
+**Preliminary.** Validation Dice of roughly **0.71** across the plateau — the
+mean over epochs 17–30 is 0.7112 (sd 0.056), with a best single epoch of
+**0.7906**. IoU over the same range averages 0.5546, best 0.6537.
+
+The plateau figure is the one to quote. The curve is noisy enough that adjacent
+epochs swing between 0.55 and 0.79, so the best single epoch is the maximum of
+30 draws from a noisy process and overstates what the model reliably does.
+
+| | Dice | IoU |
+|---|---|---|
+| Plateau, epochs 17–30 (mean ± sd) | 0.711 ± 0.056 | 0.555 ± 0.064 |
+| Best single epoch (30) | 0.791 | 0.654 |
+
+Measured on 22 held-out patients / 710 slices, from a single patient-level split
+at one seed. Metrics are pooled across the split rather than averaged per image:
+roughly two thirds of slices contain no abnormality, and a per-image average
+would score an all-background predictor at 0.651 instead of 0.000.
+
+**Caveats, in the order they matter:**
+
+- **The validation set was used to select the checkpoint, so this is not yet a
+  clean generalisation estimate.** A three-way train/validation/test split is
+  planned, and the final number should come from data never used for selection.
+- Single split, single seed, no error bars — a different split could move these
+  numbers and nothing here says by how much.
+- The run had not converged: the best epoch was the last one.
+- Failure modes not yet characterised.
+
+**Benchmark.** The dataset author's pretrained model reports ~0.84 Dice, which
+is the target to reach. The U-Net and training loop here are written
+independently of theirs; their model is used only as a reference oracle to check
+these numbers land in a plausible range, and none of its code or weights are
+vendored or presented as this project's work.
+
+Method notes and the full per-epoch curve are in [`PLAN.md`](PLAN.md).
 
 ## Running the service
 
