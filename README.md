@@ -147,6 +147,30 @@ at one seed. Metrics are pooled across the split rather than averaged per image:
 roughly two thirds of slices contain no abnormality, and a per-image average
 would score an all-background predictor at 0.651 instead of 0.000.
 
+### What a typical prediction looks like
+
+![Four panels for one held-out validation slice: the FLAIR input, the ground
+truth mask, the model's prediction, and an error map colouring true positives
+green, missed pixels magenta and false positives
+cyan.](docs/figures/val-prediction-example.png)
+
+`TCGA_DU_7013_19860523` slice 23, from a **held-out validation patient** — Dice
+0.8021 at threshold 0.5, against 1058 true-positive, 301 missed and 221
+false-positive pixels.
+
+**This slice was not chosen for looking good.** Of the 248 tumour-bearing
+validation slices, its per-slice Dice (0.8021) and its lesion area (1359 px) are
+both about as close as any slice gets to the medians of that population —
+0.8050 and 1340 px respectively. The error map is the point: the model recovers
+the bulk of the lesion but loses the upper lobe entirely and over-calls slightly
+along the lateral margin, which is the characteristic shape of its errors rather
+than an unlucky case.
+
+One slice is an illustration, not evidence, and a *median* slice hides the
+spread: per-slice Dice across those 248 slices has a heavy left tail, with 65 of
+them — 26% — scoring exactly 0.000, i.e. the lesion was missed outright. Read
+the panels as "what a mid-range success looks like", not as typical performance.
+
 **Caveats, in the order they matter:**
 
 - **The validation set was used to select the checkpoint, so this is not yet a
@@ -155,7 +179,9 @@ would score an all-background predictor at 0.651 instead of 0.000.
 - Single split, single seed, no error bars — a different split could move these
   numbers and nothing here says by how much.
 - The run had not converged: the best epoch was the last one.
-- Failure modes not yet characterised.
+- Failure modes not yet characterised. The one measurement taken so far — 26% of
+  tumour-bearing validation slices scoring Dice 0.000 — suggests outright misses
+  matter more than the pooled number implies. A full breakdown is pending.
 
 **Benchmark.** The dataset author's pretrained model reports ~0.84 Dice, which
 is the target to reach. That figure is his result, not one reproduced here; see
