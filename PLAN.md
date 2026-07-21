@@ -19,6 +19,38 @@ Artifacts (gitignored):
 - `models/history_pw4.csv` — per-epoch curve
 - `models/train_pw4.log` — full run log
 
+## The service is built and verified, not just written
+
+Added 2026-07-21. A containerised FastAPI endpoint serves the checkpoint, and
+the image has actually been built and run — this is a measured result, not a
+Dockerfile someone believes would work.
+
+Built on Apple Silicon under colima (`docker` 29.5.2, native arm64):
+
+| | |
+|---|---|
+| Image | 1.38 GB on disk, 286 MB compressed |
+| Largest layer | 933 MB — the pip install, dominated by torch even CPU-only |
+| Healthcheck | `healthy`, failing streak 0 |
+| Runs as | uid 10001 `appuser`, non-root |
+| Weights | bind-mounted read-only at `/app/models`, `rw=false` confirmed |
+| Round-trip | `/health` 200; `/predict` 200 in ~189 ms inference |
+
+**The container's prediction is pixel-identical to the host's.** The same
+held-out val slice returns 2150 foreground pixels from both, and the decoded
+masks compare equal under `np.array_equal`. The PNG *files* differ in size
+(481 vs 520 bytes) because the manylinux Pillow wheel's zlib compresses
+differently from the macOS one — encoding, not prediction. Worth knowing before
+anyone diffs served PNGs byte-wise and concludes the model changed.
+
+The four failure modes predicted before the build — non-root uid against the
+bind mount, `COPY`/`PYTHONPATH` mismatch, healthcheck start-period too short,
+and wheel-resolution differences — **none materialised**. The Dockerfile needed
+no edits.
+
+Not verified: the x86_64 build. Wheel availability for `manylinux_2_28_x86_64`
+was confirmed by dependency resolution, but only arm64 was actually built.
+
 ## The problem that had to be solved
 
 Two *separate* imbalances, which is why one fix was not enough:

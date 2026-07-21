@@ -4,10 +4,11 @@
 containerised FastAPI inference endpoint.
 
 **Status: in progress.** The segmentation model trains and produces preliminary
-numbers (see [Results](#results)), and the inference service runs and is
-containerised (see [Running the service](#running-the-service)). Figures below
-are marked preliminary where they are, and the caveats are stated with them
-rather than left implied.
+numbers (see [Results](#results)). The inference service is built, containerised
+and verified — the image has been run and serves predictions (see
+[Running the service](#running-the-service)). Figures below are marked
+preliminary where they are, and the caveats are stated with them rather than
+left implied.
 
 ## Problem
 
@@ -122,7 +123,17 @@ docker run --rm -p 8000:8000 -v "$(pwd)/models:/app/models:ro" unet-seg
 ```
 
 The weights are mounted rather than baked in, so a new checkpoint does not need
-a new image. Builds on both x86_64 and arm64 with no `--platform` flag.
+a new image.
+
+**Verified**, not just written: built and run on Apple Silicon under colima
+(docker 29.5.2, native arm64, no `--platform` flag). Image is **1.38 GB on disk
+/ 286 MB compressed**, of which 933 MB is the pip layer — torch dominates even
+CPU-only. The container reports `healthy`, runs as non-root uid 10001, reads the
+bind mount read-only, and served a held-out validation slice at ~189 ms
+inference. Its prediction is pixel-identical to the same slice run on the host.
+
+The x86_64 build is *not* verified — wheel availability was confirmed by
+dependency resolution, but only arm64 was actually built.
 
 To run without Docker:
 
