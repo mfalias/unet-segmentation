@@ -129,8 +129,19 @@ a new image.
 (docker 29.5.2, native arm64, no `--platform` flag). Image is **1.38 GB on disk
 / 286 MB compressed**, of which 933 MB is the pip layer — torch dominates even
 CPU-only. The container reports `healthy`, runs as non-root uid 10001, reads the
-bind mount read-only, and served a held-out validation slice at ~189 ms
+bind mount read-only, and served a held-out validation slice at ~155 ms
 inference. Its prediction is pixel-identical to the same slice run on the host.
+
+The whole path above was exercised end to end from an empty directory: fetch the
+release asset, `docker run` against it, get a prediction. The checkpoint hash at
+`/health` matches the release asset's SHA-256.
+
+> **On colima:** bind-mount sources must live somewhere the VM shares — `$HOME`
+> is, `/tmp` is **not**. Mounting a path outside the shared set does not error;
+> Docker creates an empty directory inside the VM and mounts that, so the
+> service starts against no weights. It fails loudly when it does (`no
+> checkpoint at /app/models/unet_full.pt`), but the *cause* is the mount, not a
+> missing download.
 
 The x86_64 build is *not* verified — wheel availability was confirmed by
 dependency resolution, but only arm64 was actually built.
