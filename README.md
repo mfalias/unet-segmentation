@@ -216,7 +216,12 @@ Not committed — 31 MB — so they ship as a release asset under the tag
 gh release download weights-v0.1 --pattern 'unet_full.pt' --dir models/
 ```
 
-While this repo is private that download needs an authenticated `gh`.
+No authentication needed. If you would rather not install `gh`:
+
+```bash
+curl -L -o models/unet_full.pt \
+  https://github.com/mfalias/unet-segmentation/releases/download/weights-v0.1/unet_full.pt
+```
 
 Alternatively train your own and point `UNET_MODEL_PATH` at the result — see
 [Reproducing](PLAN.md#reproducing). The service reports whichever checkpoint it
