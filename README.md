@@ -170,6 +170,12 @@ One slice is an illustration, not evidence, and a *median* slice hides the
 spread: per-slice Dice across those 248 slices has a heavy left tail, with 65 of
 them — 26% — scoring exactly 0.000, i.e. the lesion was missed outright. Read
 the panels as "what a mid-range success looks like", not as typical performance.
+Overlays for those complete misses are in
+[`docs/failure-modes.md`](docs/failure-modes.md).
+
+The figure is generated, not hand-made — `python -m unet_seg.failure_analysis
+--figures` re-renders it, and picks the slice by that median rule rather than by
+eye.
 
 **Caveats, in the order they matter:**
 
@@ -179,9 +185,15 @@ the panels as "what a mid-range success looks like", not as typical performance.
 - Single split, single seed, no error bars — a different split could move these
   numbers and nothing here says by how much.
 - The run had not converged: the best epoch was the last one.
-- Failure modes not yet characterised. The one measurement taken so far — 26% of
-  tumour-bearing validation slices scoring Dice 0.000 — suggests outright misses
-  matter more than the pooled number implies. A full breakdown is pending.
+- **The weakness is detection, not delineation.** On tumour-bearing slices the
+  model does not miss *a bit* — it either finds the lesion and segments it well
+  or returns nothing: 26% score exactly 0.000, 51% score above 0.8, and only 6%
+  land in between. Pooled Dice over just the slices it did not miss outright is
+  **0.8544**, at the reference oracle's level. Empty slices are not the problem
+  (99.1% correctly left empty, 727 false-positive pixels in total), and the
+  misses are not near-misses — dropping the threshold to 0.05 recovers one of
+  the 65. Full breakdown, with the per-slice data, in
+  [`docs/failure-modes.md`](docs/failure-modes.md).
 
 **Benchmark.** The dataset author's pretrained model reports ~0.84 Dice, which
 is the target to reach. That figure is his result, not one reproduced here; see
@@ -332,14 +344,15 @@ monitoring stack, no CI/CD. One honest container, not a half-built platform.
 
 ```
 src/unet_seg/   importable package: data (loading, split, preprocessing),
-                model (U-Net), train (loop, loss, metrics)
+                model (U-Net), train (loop, loss, metrics),
+                failure_analysis (val breakdown + the figure renderer)
   service/      FastAPI app, config, schemas, JSON logging, inference
 notebooks/      exploration, numbered and dated
 configs/        training/inference config
 data/           gitignored — see fetch instructions above
 models/         gitignored — weights, fetched from a release asset
 tests/          pytest
-docs/           EDA notes, figures
+docs/           EDA notes, figures, failure-modes.md, per-slice val records
 Dockerfile      inference service image (CPU-only torch)
 ```
 

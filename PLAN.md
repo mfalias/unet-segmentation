@@ -103,6 +103,54 @@ On this val split an all-background predictor scores:
 Per-image averaging would have reported the collapsed model as two-thirds
 correct. Pooling is the only version of this metric that tells the truth here.
 
+## Failure modes are characterised: it is a detection problem
+
+Added 2026-07-22, closing "next steps" item 7. Full write-up with figures in
+[`docs/failure-modes.md`](docs/failure-modes.md); the per-slice counts every
+number rests on are committed at `docs/val-slice-records.csv`, so the findings
+can be re-derived without the dataset or the checkpoint. Produced by
+`src/unet_seg/failure_analysis.py`, which gates on reproducing 0.7906/0.6537
+before it will report anything — it did, exactly, on a fresh inference pass.
+
+**The model's weakness is detection, not delineation.** Conditional on finding a
+lesion at all it segments it at roughly the reference oracle's level:
+
+| | Pooled Dice |
+|---|---|
+| Whole val split | 0.7906 |
+| Tumour-bearing slices only | 0.7913 |
+| Tumour-bearing slices not missed outright | **0.8544** |
+
+Per-slice Dice on the 248 tumour-bearing slices is **bimodal**: 65 slices (26.2%)
+score exactly 0.000 and 127 (51.2%) score above 0.8, with only 14 (5.6%) strictly
+between 0 and 0.6. The pooled 0.79 is the average of a population that almost
+never scores 0.79.
+
+**Empty slices are a non-problem.** 458 of 462 (99.1%) are left correctly empty;
+4 fire, for 727 false-positive pixels in total. The low `pos_weight = 4.0`
+did not buy false positives — it plausibly bought too few. Against 124,668
+missed pixels (FN:FP = 2.71:1), there is a large unspent false-positive budget.
+
+**The small-lesion hypothesis is real but not where the pixels are.** Every one
+of the 14 slices with a lesion under 150 px is missed — 100%, deterministically —
+but they are 0.21% of total lesion mass. Meanwhile 19 complete misses involve
+lesions over 1000 px and hold 34.7% of all missed pixels, and 17 of those 19 are
+in just two patients (`TCGA_DU_5872_19950223`, `TCGA_DU_7013_19860523`). Two
+distinct failure populations, and the expensive one is not the small one.
+
+**The misses are total, not marginal.** A threshold sweep (item 8 below) recovers
+just one of the 65 at threshold 0.05. The model is not emitting a weak signal on
+those lesions that a lower cutoff would catch — it is emitting nothing, so this
+cannot be tuned away at the decision boundary.
+
+**Slice position is confounded with lesion size** — miss rate rises at both ends
+of a scan, but so does smallness (median 733 px in the last fifth vs ~1470
+mid-scan). No independent position effect is demonstrable at n=248.
+
+**Per-patient pooled Dice runs 0.1007 to 0.9504**, median 0.7898, across 22
+patients. That spread is wider than any gain the items below are likely to
+deliver, which is the strongest argument yet for item 3.
+
 ## Known problems
 
 **The run had not converged.** Best Dice was the *final* epoch (30). The curve
@@ -134,13 +182,60 @@ as a final result would overstate.
 2. **Train longer** — the curve had not flattened.
 3. **Three-way split** (train/val/test) so a final number can be quoted from
    data never used for selection.
-4. **Sweep `pos_weight` over {2, 4, 8}** and report Dice against it. Cheap to
-   describe, ~2.5h per point serially, so only worth it once the schedule is
-   fixed and the curve is stable enough for a comparison to mean anything.
+4. **Sweep `pos_weight` over {4, 8, 16}** — note the range moved *up* from
+   {2, 4, 8} on 2026-07-22. The failure analysis shows the model far to the
+   conservative side of a Dice-optimal operating point (FN:FP = 2.71:1, 727 FP
+   px in total across 462 empty slices), so more foreground pressure is the
+   better guess. Held loosely: the same reasoning predicted a lower threshold
+   would help and item 8 measured that it does not. `pos_weight` at least
+   changes what is *learned* rather than where the boundary sits, which is why
+   it survives that result. ~2.5h per point serially; still only worth it
+   once the schedule is fixed and the curve is stable enough for a comparison to
+   mean anything.
 5. **Augmentation** (flips, small rotations) — 88 training patients is not many.
-6. Failure-mode review: which val patients score worst, and whether the errors
-   are false positives on empty slices or missed small lesions.
-7. **Cosmetic, deferred 2026-07-21:** Starlette warns that `httpx` with
+6. **Do the complete misses concentrate by institution? New 2026-07-22.** The
+   two patients holding 17 of the 19 large complete misses — `TCGA_DU_5872` and
+   `TCGA_DU_7013` — are both Duke. LGG is a five-institution collection and the
+   patient id carries the source site, so this costs nothing to test: the site
+   code is characters 6-7 of the directory name and the per-slice records are
+   already committed. Site-level acquisition variability (scanner, field
+   strength, FLAIR sequence parameters) is a plausible mechanism for a model
+   that emits *nothing* rather than something-imperfect, which is the shape of
+   failure item 8's threshold sweep ruled out fixing at the decision boundary.
+
+   Counts across all 110 patients: DU 45, HT 34, CS 16, FG 14, EZ 1. A first
+   cut on the val split alone, by site, over tumour-bearing slices:
+
+   | Site | Val patients | Tumour slices | Misses | Miss rate | Pooled Dice |
+   |---|---|---|---|---|---|
+   | FG | 2 | 31 | 15 | 48.4% | 0.7058 |
+   | DU | 6 | 94 | 29 | 30.9% | 0.7203 |
+   | CS | 6 | 37 | 9 | 24.3% | 0.7837 |
+   | HT | 8 | 86 | 12 | 14.0% | 0.8567 |
+
+   **Suggestive, not yet a finding, and not sufficient to act on.** DU is more
+   than twice HT's miss rate over a decent 94 slices, but it is confounded with
+   patient — `DU_5872` alone contributes 13 of DU's 29 — and FG's 48.4% is
+   essentially one patient (`FG_A60K`, 24 slices). With 22 val patients across
+   4 sites, site and patient are not separable. Testing it properly means
+   scoring the *training* patients too (all 110, so ~5 patients per site
+   minimum) and comparing between-site against within-site variance, and even
+   then EZ has a single patient and can only ever be anecdote. Confirm the site
+   code → institution mapping against the TCGA source-site table rather than
+   inferring it; only DU = Duke is asserted here.
+7. ~~Failure-mode review~~ — **done 2026-07-22**, see above and
+   [`docs/failure-modes.md`](docs/failure-modes.md). It is a detection problem,
+   not a segmentation one, and empty slices are not the issue.
+8. ~~Threshold sweep~~ — **done 2026-07-22, and the answer is no.** Split out of
+   item 7 so the main report stayed at the deployed threshold, then run as its
+   own ungated table (`--threshold-sweep`). Lowering the threshold from 0.5 to
+   0.05 recovers **one** of the 65 complete misses; pooled Dice peaks at 0.7921
+   at threshold 0.30, a gain of 0.0015 that is far inside the run's noise. Keep
+   `MASK_THRESHOLD = 0.5`. The prediction that a lower threshold would cash in
+   the unspent FP budget was wrong, which is itself the finding: on a missed
+   slice the model outputs nothing, not something-below-0.5, so the failure is
+   not at the decision boundary and cannot be fixed there.
+9. **Cosmetic, deferred 2026-07-21:** Starlette warns that `httpx` with
    `TestClient` is deprecated in favour of `httpx2`. The suite passes; this is a
    warning, not a failure. Noted so it is not rediscovered as a surprise when it
    eventually becomes an error.
