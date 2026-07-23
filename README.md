@@ -3,12 +3,19 @@
 2D U-Net for FLAIR abnormality segmentation on the LGG brain-MRI dataset, with a
 containerised FastAPI inference endpoint.
 
-**Status: in progress.** The segmentation model trains and produces preliminary
-numbers (see [Results](#results)). The inference service is built, containerised
-and verified — the image has been run and serves predictions (see
-[Running the service](#running-the-service)). Figures below are marked
-preliminary where they are, and the caveats are stated with them rather than
-left implied.
+**Status: built end to end; the open work is measurement, not construction.**
+The model is trained and evaluated, its failure modes are characterised
+(see [Results](#results) and [`docs/failure-modes.md`](docs/failure-modes.md)),
+the service is built, containerised and verified by actually running the image
+(see [Running the service](#running-the-service)), and the licensing and
+attribution are settled. Nothing below is a stub or a plan.
+
+What is *not* finished is the rigour of the numbers. The reported Dice comes
+from a single patient-level split at one seed, and the validation set was also
+used to choose the checkpoint — so it is a preliminary estimate, not a clean
+generalisation estimate, and a held-out test split is still owed. Figures are
+marked preliminary where they are and the caveats are stated with them rather
+than left implied; read them before quoting any figure from this repo.
 
 ## Problem
 
