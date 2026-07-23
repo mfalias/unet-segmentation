@@ -2,14 +2,18 @@
 
 Scope, stated plainly. Present: class balancing (a weighted sampler over slices
 plus a positive-class weight in the loss), pooled Dice/IoU on a patient-level
-validation split, and best-val-Dice checkpoint selection -- which is load
-bearing rather than a nicety, because with no LR schedule the curve is noisy
-enough that the final epoch is not reliably the best one.
+validation split, best-val-Dice checkpoint selection, an optional cosine LR
+schedule, optional gradient clipping, and an optional site-stratified held-out
+test split.
 
-Absent: augmentation, LR schedule, gradient clipping, early stopping, and any
-held-out test split. The validation split is used to select the checkpoint, so
-the numbers this produces are real measurements but not a clean generalisation
-estimate. See PLAN.md for the full run and its caveats.
+Every one of those options defaults off, so the bare command reproduces the v0.1
+run rather than quietly training something else.
+
+**The test split is held out, not evaluated.** This module records its patient
+ids and builds no loader for them; scoring it is a separate, once-only step. The
+val split still selects the checkpoint, which is what it is for -- but that means
+val Dice remains a selection statistic, not a generalisation estimate, however
+many epochs it is computed over. See PLAN.md for the run history and its caveats.
 
 Run it on the 5-patient debug subset (the package is not installed; `src` goes
 on the path the same way `pyproject.toml` puts it there for pytest):
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 import time
 from dataclasses import dataclass
@@ -34,8 +39,10 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from unet_seg.data import (
     LGGSegmentationDataset,
+    PatientSplit,
     discover_patients,
     patient_level_split,
+    stratified_patient_split,
 )
 from unet_seg.model import MASK_THRESHOLD, UNet
 
@@ -160,8 +167,13 @@ def train_one_epoch(
     criterion: nn.Module,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
+    grad_clip: float | None = None,
 ) -> float:
-    """One pass over the training split. Returns mean loss per sample."""
+    """One pass over the training split. Returns mean loss per sample.
+
+    `grad_clip` sets a max global gradient norm; `None` disables it, which is
+    what the v0.1 run did.
+    """
     model.train()
     total_loss = 0.0
     total_samples = 0
@@ -174,6 +186,8 @@ def train_one_epoch(
         logits = model(images)
         loss = criterion(logits, masks)
         loss.backward()
+        if grad_clip is not None:
+            nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
         optimizer.step()
 
         # Weight by batch size: the last batch is usually short, so a plain mean
@@ -289,11 +303,21 @@ def build_loaders(
     seed: int,
     num_workers: int,
     tumour_fraction: float | None = 0.5,
-) -> tuple[DataLoader, DataLoader, list[str], list[str]]:
+    test_fraction: float | None = None,
+) -> tuple[DataLoader, DataLoader, PatientSplit]:
     """Patient-level split, then a loader per side.
 
     The split runs on patient ids before any dataset is constructed, so there is
     exactly one place the train/val boundary is drawn — see `data.py`.
+
+    `test_fraction=None` keeps the original two-way split, bit-identically, so
+    the v0.1 run stays reproducible. When set, the split is three-way and
+    stratified by source site.
+
+    **No test loader is constructed here, ever.** The test patient ids are
+    carried in the returned split and nothing else. Training cannot score a set
+    it has no loader for, so the one-touch discipline is enforced by the shape
+    of the code rather than by remembering to honour it.
 
     `tumour_fraction=None` disables balancing and shuffles normally.
     """
@@ -302,9 +326,16 @@ def build_loaders(
         # Sorted-then-truncated, so `--patients 5` names the same 5 every run.
         all_ids = all_ids[:n_patients]
 
-    train_ids, val_ids = patient_level_split(all_ids, val_fraction=val_fraction, seed=seed)
-    train_ds = LGGSegmentationDataset.from_root(data_root, train_ids)
-    val_ds = LGGSegmentationDataset.from_root(data_root, val_ids)
+    if test_fraction is None:
+        train_ids, val_ids = patient_level_split(all_ids, val_fraction=val_fraction, seed=seed)
+        split = PatientSplit(train=tuple(train_ids), val=tuple(val_ids), test=())
+    else:
+        split = stratified_patient_split(
+            all_ids, val_fraction=val_fraction, test_fraction=test_fraction, seed=seed
+        )
+
+    train_ds = LGGSegmentationDataset.from_root(data_root, list(split.train))
+    val_ds = LGGSegmentationDataset.from_root(data_root, list(split.val))
 
     if tumour_fraction is None:
         sampler, shuffle = None, True
@@ -327,7 +358,7 @@ def build_loaders(
     val_loader = DataLoader(
         val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers
     )
-    return train_loader, val_loader, train_ids, val_ids
+    return train_loader, val_loader, split
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -344,7 +375,34 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--base-width", type=int, default=32)
     parser.add_argument("--val-fraction", type=float, default=0.2)
+    parser.add_argument(
+        "--test-fraction",
+        type=float,
+        default=None,
+        help="hold out a third split, stratified by TCGA source site. Its patient "
+        "ids are recorded and no loader is built for them — training never sees "
+        "or scores it. Omitted (the default) reproduces the v0.1 two-way split",
+    )
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--scheduler",
+        choices=("none", "cosine"),
+        default="none",
+        help="LR schedule. 'cosine' anneals over --epochs; the horizon is the "
+        "epoch count, so the two are one decision, not two",
+    )
+    parser.add_argument(
+        "--grad-clip",
+        type=float,
+        default=None,
+        help="max global gradient norm (default: no clipping, as in v0.1)",
+    )
+    parser.add_argument(
+        "--split-manifest",
+        type=Path,
+        default=None,
+        help="optional JSON to write the exact patient ids of every split to",
+    )
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda | mps")
     parser.add_argument(
@@ -383,7 +441,7 @@ def main(argv: list[str] | None = None) -> None:
     seed_everything(args.seed)
     device = resolve_device(args.device)
 
-    train_loader, val_loader, train_ids, val_ids = build_loaders(
+    train_loader, val_loader, split = build_loaders(
         args.data_root,
         args.patients,
         args.batch_size,
@@ -391,6 +449,7 @@ def main(argv: list[str] | None = None) -> None:
         args.seed,
         args.num_workers,
         tumour_fraction=None if args.no_balance else args.tumour_fraction,
+        test_fraction=args.test_fraction,
     )
 
     model = UNet(in_channels=1, out_channels=1, base_width=args.base_width).to(device)
@@ -398,28 +457,74 @@ def main(argv: list[str] | None = None) -> None:
     criterion = BCEDiceLoss(pos_weight=args.pos_weight).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
 
+    # Cosine over the full run rather than ReduceLROnPlateau: the plateau variant
+    # keys off val Dice, which swings 0.55-0.79 between adjacent epochs, so it
+    # would fire on noise -- and it would give the val split a second channel of
+    # influence over training on top of checkpoint selection. Cosine consults
+    # nothing and is reproducible from the seed alone.
+    scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+        if args.scheduler == "cosine"
+        else None
+    )
+
     n_params = sum(p.numel() for p in model.parameters())
     print(f"device: {device}   params: {n_params:,}   pos_weight: {args.pos_weight}")
-    print(f"train: {len(train_ids)} patients / {len(train_loader.dataset)} slices")
-    print(f"val:   {len(val_ids)} patients / {len(val_loader.dataset)} slices")
+    print(f"scheduler: {args.scheduler}   grad_clip: {args.grad_clip}")
+    print(f"train: {len(split.train)} patients / {len(train_loader.dataset)} slices")
+    print(f"val:   {len(split.val)} patients / {len(val_loader.dataset)} slices")
+    if split.test:
+        print(f"test:  {len(split.test)} patients — held out, not loaded, not scored")
+        print(f"sites: {split.site_counts()}")
+
+    if args.split_manifest is not None:
+        args.split_manifest.parent.mkdir(parents=True, exist_ok=True)
+        args.split_manifest.write_text(
+            json.dumps(
+                {
+                    "seed": args.seed,
+                    "val_fraction": args.val_fraction,
+                    "test_fraction": args.test_fraction,
+                    "stratified_by": "source_site" if args.test_fraction else None,
+                    "counts": {
+                        "train": len(split.train),
+                        "val": len(split.val),
+                        "test": len(split.test),
+                    },
+                    "site_counts": split.site_counts(),
+                    "train": list(split.train),
+                    "val": list(split.val),
+                    "test": list(split.test),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        print(f"split manifest -> {args.split_manifest}")
 
     if args.history is not None:
         args.history.parent.mkdir(parents=True, exist_ok=True)
         with args.history.open("w", newline="") as fh:
             csv.writer(fh).writerow(
-                ["epoch", "train_loss", "val_loss", "val_dice", "val_iou", "seconds"]
+                ["epoch", "lr", "train_loss", "val_loss", "val_dice", "val_iou", "seconds"]
             )
 
     best_dice = -1.0
     for epoch in range(1, args.epochs + 1):
         started = time.time()
-        train_loss = train_one_epoch(model, train_loader, criterion, optimizer, device)
+        lr = optimizer.param_groups[0]["lr"]
+        train_loss = train_one_epoch(
+            model, train_loader, criterion, optimizer, device, grad_clip=args.grad_clip
+        )
         val_loss, metrics = evaluate(model, val_loader, criterion, device)
+        if scheduler is not None:
+            scheduler.step()
         elapsed = time.time() - started
 
         print(
-            f"epoch {epoch:>3}  train_loss {train_loss:.4f}  val_loss {val_loss:.4f}  "
-            f"val_dice {metrics.dice:.4f}  val_iou {metrics.iou:.4f}  [{elapsed:.0f}s]",
+            f"epoch {epoch:>3}  lr {lr:.2e}  train_loss {train_loss:.4f}  "
+            f"val_loss {val_loss:.4f}  val_dice {metrics.dice:.4f}  "
+            f"val_iou {metrics.iou:.4f}  [{elapsed:.0f}s]",
             flush=True,
         )
         if args.history is not None:
@@ -427,6 +532,7 @@ def main(argv: list[str] | None = None) -> None:
                 csv.writer(fh).writerow(
                     [
                         epoch,
+                        f"{lr:.6e}",
                         f"{train_loss:.6f}",
                         f"{val_loss:.6f}",
                         f"{metrics.dice:.6f}",
@@ -435,9 +541,9 @@ def main(argv: list[str] | None = None) -> None:
                     ]
                 )
 
-        # Keep the best-val-Dice weights, not the last epoch's. With no LR
-        # schedule the curve is noisy, and the final epoch is not reliably the
-        # best one.
+        # Keep the best-val-Dice weights, not the last epoch's. A cosine
+        # schedule should make the curve monotone enough that the last epoch
+        # usually wins anyway, but "usually" is not a reason to drop the guard.
         if args.save_to is not None and metrics.dice > best_dice:
             best_dice = metrics.dice
             args.save_to.parent.mkdir(parents=True, exist_ok=True)

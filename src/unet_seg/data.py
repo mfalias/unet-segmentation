@@ -31,6 +31,9 @@ FLAIR_CHANNEL = 1
 # TCGA_CS_4941_19960909_12.tif -> slice 12 ; the _mask variant is its label.
 _SLICE_RE = re.compile(r"_(\d+)\.tif$")
 
+# TCGA_CS_4941_19960909 -> CS, the source-site (institution) code.
+_SITE_RE = re.compile(r"^TCGA_([A-Z0-9]{2})_")
+
 
 def preprocess_flair(image: np.ndarray, source: str | None = None) -> torch.Tensor:
     """One decoded slice array -> the model's input tensor, ``(1, H, W)`` float32.
@@ -168,6 +171,124 @@ def patient_level_split(
     val_ids = sorted(shuffled[:n_val])
     train_ids = sorted(shuffled[n_val:])
     return train_ids, val_ids
+
+
+def source_site(patient_id: str) -> str:
+    """``TCGA_DU_5872_19950223`` -> ``"DU"``, the TCGA source-site code.
+
+    The site is the institution that contributed the study. Across the 110
+    patients: DU 45, HT 34, CS 16, FG 14, EZ 1. Only ``DU = Duke`` has been
+    confirmed against the TCGA source-site table; the rest are treated as
+    opaque grouping keys, which is all the split needs them to be.
+    """
+    match = _SITE_RE.match(patient_id)
+    if match is None:
+        raise ValueError(
+            f"cannot read a TCGA source site from patient id {patient_id!r}; "
+            f"expected the form TCGA_<SITE>_<case>_<date>"
+        )
+    return match.group(1)
+
+
+@dataclass(frozen=True)
+class PatientSplit:
+    """Three disjoint patient-id lists. Constructed only by the split functions."""
+
+    train: tuple[str, ...]
+    val: tuple[str, ...]
+    test: tuple[str, ...]
+
+    def site_counts(self) -> dict[str, dict[str, int]]:
+        """``{site: {"train": n, "val": n, "test": n}}`` — for the run manifest."""
+        counts: dict[str, dict[str, int]] = {}
+        for name, ids in (("train", self.train), ("val", self.val), ("test", self.test)):
+            for pid in ids:
+                counts.setdefault(source_site(pid), {"train": 0, "val": 0, "test": 0})
+                counts[source_site(pid)][name] += 1
+        return dict(sorted(counts.items()))
+
+
+def stratified_patient_split(
+    patient_ids: list[str],
+    val_fraction: float = 0.15,
+    test_fraction: float = 0.15,
+    seed: int = 0,
+) -> PatientSplit:
+    """Patient-level train/val/test split, stratified by TCGA source site.
+
+    Deliberately *not* a generalisation of :func:`patient_level_split`, which is
+    frozen: `failure_analysis` gates on reproducing the v0.1 numbers, and that
+    gate is only meaningful while seed 0 still yields the exact 88/22 boundary
+    those numbers were measured on. The small duplication below buys that
+    guarantee outright rather than defending it with a test.
+
+    **Stratified because composition risk exceeds the precision it costs.** Miss
+    rates differ markedly by site (DU 30.9% vs HT 14.0% on the v0.1 val split),
+    and a site-skewed draw of ~16 test patients could move the headline by more
+    than any modelling change under test — with no way to tell which happened.
+    The cost is that the test set is not a simple random sample, so a CI over it
+    is mildly conservative. That is the better trade.
+
+    Allocation runs per site, so a site is represented in a split roughly in
+    proportion to its size; sites too small to yield a whole patient at these
+    fractions (EZ, n=1) land entirely in train, where they cannot inject
+    single-patient noise into a reported number.
+    """
+    for name, fraction in (("val_fraction", val_fraction), ("test_fraction", test_fraction)):
+        if not 0.0 < fraction < 1.0:
+            raise ValueError(f"{name} must be in (0, 1), got {fraction}")
+    if val_fraction + test_fraction >= 1.0:
+        raise ValueError(
+            f"val_fraction + test_fraction must leave patients for training, got "
+            f"{val_fraction} + {test_fraction}"
+        )
+
+    ids = sorted(patient_ids)
+    if len(ids) < 3:
+        raise ValueError(f"need >=3 patients for a three-way split, got {len(ids)}")
+
+    by_site: dict[str, list[str]] = {}
+    for pid in ids:
+        by_site.setdefault(source_site(pid), []).append(pid)
+
+    rng = np.random.default_rng(seed)
+    train: list[str] = []
+    val: list[str] = []
+    test: list[str] = []
+
+    # Sites in sorted order under one rng, so the result depends on the seed and
+    # not on dict insertion order.
+    for site in sorted(by_site):
+        shuffled = list(rng.permutation(sorted(by_site[site])))
+        n = len(shuffled)
+        n_test = round(n * test_fraction)
+        n_val = round(n * val_fraction)
+
+        # Never let a site be consumed entirely by val+test. A site the model
+        # never trains on is a silent generalisation trap dressed up as a
+        # held-out set: it would be scored as if it were in-distribution.
+        while n_test + n_val >= n and n_test + n_val > 0:
+            if n_test >= n_val:
+                n_test -= 1
+            else:
+                n_val -= 1
+
+        test.extend(shuffled[:n_test])
+        val.extend(shuffled[n_test : n_test + n_val])
+        train.extend(shuffled[n_test + n_val :])
+
+    if not val or not test:
+        raise ValueError(
+            f"split left val={len(val)} test={len(test)} patients; {len(ids)} patients "
+            f"across {len(by_site)} sites is too few for {val_fraction}/{test_fraction}"
+        )
+    # str() because rng.permutation yields np.str_, which serialises to JSON only
+    # by accident of subclassing and reads confusingly in a manifest.
+    return PatientSplit(
+        train=tuple(sorted(str(pid) for pid in train)),
+        val=tuple(sorted(str(pid) for pid in val)),
+        test=tuple(sorted(str(pid) for pid in test)),
+    )
 
 
 class LGGSegmentationDataset(Dataset):
