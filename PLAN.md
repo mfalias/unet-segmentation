@@ -151,7 +151,62 @@ mid-scan). No independent position effect is demonstrable at n=248.
 patients. That spread is wider than any gain the items below are likely to
 deliver, which is the strongest argument yet for item 3.
 
+## The v2 run: stability without headroom
+
+Added 2026-07-23, closing items 1, 2 and 3. A second full run on a **three-way
+site-stratified split** (78 train / 16 val / 16 test), cosine LR over `T_max=60`
+with gradient clipping at 1.0, everything else held at v1's values. Bundled
+deliberately: a cosine horizon *is* the epoch count, so items 1 and 2 are one
+decision, not two. Records committed at `models/history_v2.csv`,
+`models/split_v2.json`, `models/train_v2.log`; the checkpoint stays gitignored
+and goes to a release only if v2 supersedes v1.
+
+**Best val Dice 0.8232 (IoU 0.6995) at epoch 18 of 60.**
+
+**This is not comparable to v1's 0.7906.** It is a selection statistic — epoch 18
+was chosen *because* it maximised this number over 60 draws — measured on a
+*different and smaller* val split (16 patients, stratified, vs v1's 22 drawn at
+random). Per-patient Dice ranged 0.10–0.95 on v1, so changing which patients
+constitute val can move a pooled number by a good part of the apparent gain on
+its own. Neither figure is a generalisation estimate and no comparison between
+them is available. The test split settles it or nothing does.
+
+**The schedule delivered stability.** Mean epoch-to-epoch swing in val Dice:
+
+| | v1 | v2 |
+|---|---|---|
+| Full run | 0.139 | **0.0386** |
+| Last 20 epochs | — | **0.0074** |
+
+No epoch-14-style collapse, and nothing close to one: v1 fell to 0.0102 with val
+loss spiking to 0.4775, while v2's worst post-warmup epoch is 0.6173 and it never
+drops below 0.69 after epoch 10. That much is a property of the curve rather than
+of the split, so it is the one finding here that does not depend on which
+patients landed where.
+
+**`T_max=60` overshot for 78 patients.** Mean val Dice over epochs 17–30 and over
+45–58 is **0.7860 in both windows — identical to four decimal places** — while
+train loss halved (0.0714 → 0.0379) and val loss drifted *up* (0.1124 → 0.1153).
+The last ~25 epochs bought a train-set fit and nothing else. The useful learning
+was done by roughly epoch 35.
+
+**Best-checkpoint saving proved load-bearing, again.** The prediction written
+into `train.py` before this run — that a cosine schedule would make the last
+epoch usually win — was wrong. Best was epoch 18 of 60; the best epoch in the
+entire last 20 was 0.8091. Without the guard the run would have shipped **0.7780
+instead of 0.8232**. Keep it, and do not weaken it on the reasoning that a
+smoother curve makes it redundant.
+
+**The indicated next lever is augmentation (item 5), not more epochs.** Two runs
+now say the constraint is 78 training patients, not the training budget spent on
+them. More epochs demonstrably do nothing here; more *effective* patients is the
+untested direction.
+
 ## Known problems
+
+The three below are v1's, and v1 is still the shipped model. v2 changed the first
+two — see the section above — but has no test number yet, so nothing here is
+retired.
 
 **The run had not converged.** Best Dice was the *final* epoch (30). The curve
 was still climbing. More epochs will likely help; how much is unknown.
@@ -177,11 +232,42 @@ as a final result would overstate.
 
 ## Next, roughly in order of expected value
 
-1. **Cosine LR schedule or ReduceLROnPlateau + grad clipping.** Targets the
-   instability directly; also the most likely single source of remaining Dice.
-2. **Train longer** — the curve had not flattened.
-3. **Three-way split** (train/val/test) so a final number can be quoted from
-   data never used for selection.
+**NEXT UP — score the held-out test split, once. Not started.**
+
+The 16 test patients in `models/split_v2.json` have never been loaded or scored;
+`build_loaders` builds no loader for them, so the discipline is structural rather
+than remembered. Scoring them is **irreversible** — once looked at, that split
+stops being clean and there is no second one. So:
+
+- Write it as a **separate entry point**, not a flag on `train`, so training can
+  never reach the test set by accident.
+- Report **per-patient bootstrap CI** (resample patients, not slices — slices
+  within a scan are near-duplicates and resampling them would fabricate
+  precision) alongside pooled Dice, plus per-patient **min / median / max**,
+  because the distribution is the finding: v1's ran 0.10–0.95.
+- Expect the interval to be **wide, ~±0.11 at n=16**, which is wider than any
+  gain v2 plausibly delivers. Say so rather than quoting a point estimate that
+  reads as an improvement.
+- Score exactly one checkpoint, chosen before looking. Do this **with a clear
+  head**, not at the end of a session.
+
+Verify against the manifest before running: re-deriving the split from seed 0
+must reproduce all three id lists exactly (it did on 2026-07-23).
+
+---
+
+1. ~~**Cosine LR schedule + grad clipping**~~ — **done 2026-07-23.** Delivered
+   stability, not headroom. See [The v2 run](#the-v2-run-stability-without-headroom).
+2. ~~**Train longer**~~ — **done 2026-07-23, and the answer is no.** 60 epochs;
+   the useful learning was over by ~35. Not a lever here.
+3. ~~**Three-way split**~~ — **done 2026-07-23.** 78/16/16, stratified by TCGA
+   source site (`stratified_patient_split` in `data.py`). Stratified because miss
+   rates differ markedly by site (item 6), so an unstratified 16-patient draw
+   could move the headline by more than any modelling change under test. The
+   two-way `patient_level_split` is frozen and untouched, with a pinned test plus
+   a check that seed 0 still reproduces the exact 22 v1 val patients recorded in
+   `docs/val-slice-records.csv` — that gate is what keeps v1 reproducible.
+   **The number this was built to produce has not been taken yet — see NEXT UP.**
 4. **Sweep `pos_weight` over {4, 8, 16}** — note the range moved *up* from
    {2, 4, 8} on 2026-07-22. The failure analysis shows the model far to the
    conservative side of a Dice-optimal operating point (FN:FP = 2.71:1, 727 FP
