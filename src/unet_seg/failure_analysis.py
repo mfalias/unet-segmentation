@@ -26,9 +26,12 @@ trade FN against FP and make these numbers describe a model nobody has deployed.
 
 Run it (the package is not installed; `src` goes on the path as elsewhere):
 
-    PYTHONPATH=src python -m unet_seg.failure_analysis --figures
+    PYTHONPATH=src python -m unet_seg.failure_analysis --figures            # v0.1
+    PYTHONPATH=src python -m unet_seg.failure_analysis --variant v2 --figures  # v0.2 val
 
-The first run does ~710 forward passes and caches a per-slice CSV; subsequent
+`--variant` selects a checkpoint-and-split profile (see `PROFILES`); v1 is the
+default so the bare command still reproduces the published v0.1 analysis. The
+first run does a forward pass per slice and caches a per-slice CSV; subsequent
 runs can re-report from that cache with `--reuse-records`.
 """
 
@@ -45,26 +48,94 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
-from unet_seg.data import LGGSegmentationDataset, discover_patients, patient_level_split
+from unet_seg.data import (
+    LGGSegmentationDataset,
+    discover_patients,
+    patient_level_split,
+    stratified_patient_split,
+)
 from unet_seg.model import MASK_THRESHOLD, UNet
 
-DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data" / "kaggle_3m"
-DEFAULT_CHECKPOINT = Path(__file__).resolve().parents[2] / "models" / "unet_full.pt"
-# Deliberately under docs/ rather than models/, which is gitignored. These are
-# 710 rows of pixel counts -- not weights and not data -- and committing them is
-# what lets the findings below be re-derived and argued with by someone who has
-# neither the 2 GB dataset nor the 31 MB checkpoint on disk.
-DEFAULT_RECORDS = Path(__file__).resolve().parents[2] / "docs" / "val-slice-records.csv"
+_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATA_ROOT = _ROOT / "data" / "kaggle_3m"
 
-# The split gate. These are the numbers the checkpoint was selected at, recorded
-# in PLAN.md. They are asserted rather than merely printed because every finding
-# below is a statement about *this* model on *this* split: if either the split
-# or the weights have moved, the analysis is describing something else and
-# should stop rather than quietly report numbers that no longer connect to the
-# published result.
-EXPECTED_DICE = 0.7906
-EXPECTED_IOU = 0.6537
+# The split gate's tolerance. The expected metrics themselves live per-profile
+# below: they are asserted rather than merely printed because every finding in
+# this module is a statement about *one* model on *one* split, and if either has
+# moved the analysis is describing something else and should stop rather than
+# quietly report numbers that no longer connect to a published result.
 GATE_TOLERANCE = 5e-4
+
+
+@dataclass(frozen=True)
+class AnalysisProfile:
+    """Everything that binds a failure-analysis run to one checkpoint-and-split.
+
+    The four things that must move together -- the checkpoint, the gate targets
+    it was selected at, the split that produced them, and where the per-slice
+    records and figures are written -- are bundled into one frozen object per
+    model version. Adding v2 therefore cannot silently shift v1's targets: the
+    two are independent values, not a set of module globals mutated by a flag.
+    The records and figure paths differ between profiles precisely so a v2 run
+    can never overwrite v1's committed history.
+    """
+
+    name: str
+    checkpoint: Path
+    expected_dice: float
+    expected_iou: float
+    records: Path
+    figure_dir: Path
+    split: str  # "two_way" (v0.1) or "stratified" (v0.2, scored on its val split)
+    val_fraction: float
+    test_fraction: float | None
+    seed: int
+
+
+PROFILES: dict[str, AnalysisProfile] = {
+    # v0.1 -- the published two-way split. These numbers are the repository's
+    # verifiable history: reproducing 0.7906 / 0.6537 is what lets anyone with
+    # the v1 checkpoint confirm every figure and claim in the v0.1 record, so
+    # they must never drift. Records and figures keep their original committed
+    # paths (docs/val-slice-records.csv is additionally pinned by a data test).
+    "v1": AnalysisProfile(
+        name="v1",
+        checkpoint=_ROOT / "models" / "unet_full.pt",
+        expected_dice=0.7906,
+        expected_iou=0.6537,
+        records=_ROOT / "docs" / "val-slice-records.csv",
+        figure_dir=_ROOT / "docs" / "figures",
+        split="two_way",
+        val_fraction=0.2,
+        test_fraction=None,
+        seed=0,
+    ),
+    # v0.2 -- the site-stratified three-way split. The analysis runs on its *val*
+    # split only; the test split is scored exactly once for the headline (see
+    # heldout_eval) and is deliberately kept off this descriptive surface so it
+    # never becomes a tuning target. Its records and figures live under their own
+    # paths so v1's committed artefacts are never touched.
+    "v2": AnalysisProfile(
+        name="v2",
+        checkpoint=_ROOT / "models" / "unet_v2.pt",
+        expected_dice=0.8232,
+        expected_iou=0.6995,
+        records=_ROOT / "docs" / "val-slice-records-v2.csv",
+        figure_dir=_ROOT / "docs" / "figures" / "v2",
+        split="stratified",
+        val_fraction=0.15,
+        test_fraction=0.15,
+        seed=0,
+    ),
+}
+
+# Backwards-compatible aliases: v1's targets and paths were module-level
+# constants before profiles existed. Sourced from the profile so there is one
+# source of truth, not two that can disagree.
+DEFAULT_CHECKPOINT = PROFILES["v1"].checkpoint
+DEFAULT_RECORDS = PROFILES["v1"].records
+EXPECTED_DICE = PROFILES["v1"].expected_dice
+EXPECTED_IOU = PROFILES["v1"].expected_iou
 
 
 # --- per-slice record --------------------------------------------------------
@@ -243,26 +314,35 @@ def pooled_dice_iou(records: list[SliceRecord]) -> tuple[float, float]:
     return dice, iou
 
 
-def run_split_gate(records: list[SliceRecord], val_ids: list[str]) -> bool:
+def run_split_gate(
+    records: list[SliceRecord],
+    val_ids: list[str],
+    expected_dice: float = EXPECTED_DICE,
+    expected_iou: float = EXPECTED_IOU,
+) -> bool:
     """Check the split and the pooled metric before any analysis is reported.
 
     Returns True on a pass. On failure the caller stops: every downstream
-    statistic is a claim about the published checkpoint, and if this does not
+    statistic is a claim about a specific checkpoint, and if this does not
     reproduce then the analysis is silently about a different model.
+
+    ``expected_dice`` / ``expected_iou`` default to v1's published targets so an
+    external caller that predates profiles keeps its old behaviour; the CLI
+    passes the selected profile's targets explicitly.
     """
     dice, iou = pooled_dice_iou(records)
-    dice_ok = abs(dice - EXPECTED_DICE) < GATE_TOLERANCE
-    iou_ok = abs(iou - EXPECTED_IOU) < GATE_TOLERANCE
+    dice_ok = abs(dice - expected_dice) < GATE_TOLERANCE
+    iou_ok = abs(iou - expected_iou) < GATE_TOLERANCE
 
     print("Split gate")
     print(f"  val patients      {len(val_ids)}")
     print(f"  val slices        {len(records)}")
     print(
-        f"  pooled Dice       {dice:.4f}  (expected {EXPECTED_DICE:.4f})  "
+        f"  pooled Dice       {dice:.4f}  (expected {expected_dice:.4f})  "
         f"{'OK' if dice_ok else 'MISMATCH'}"
     )
     print(
-        f"  pooled IoU        {iou:.4f}  (expected {EXPECTED_IOU:.4f})  "
+        f"  pooled IoU        {iou:.4f}  (expected {expected_iou:.4f})  "
         f"{'OK' if iou_ok else 'MISMATCH'}"
     )
     return dice_ok and iou_ok
@@ -825,24 +905,50 @@ def render_figures(
 
 
 def build_val_dataset(
-    data_root: Path, val_fraction: float, seed: int
+    profile: AnalysisProfile, data_root: Path
 ) -> tuple[LGGSegmentationDataset, list[str]]:
-    """Rebuild exactly the validation split training used.
+    """Rebuild exactly the validation split the profile's checkpoint was scored on.
 
-    Calls the same `patient_level_split` with the same arguments rather than
-    re-deriving or hard-coding the patient list, so the split cannot drift from
-    the one the checkpoint was validated on.
+    Calls the same split function training used, with the same arguments, rather
+    than re-deriving or hard-coding the patient list -- so the split cannot drift
+    from the one the checkpoint was validated on. The two-way path reproduces
+    v0.1's split bit-for-bit; the stratified path takes the *val* side of the
+    three-way v0.2 split (its test side is never built here).
     """
     all_ids = sorted(discover_patients(data_root))
-    _, val_ids = patient_level_split(all_ids, val_fraction=val_fraction, seed=seed)
+    if profile.split == "two_way":
+        _, val_ids = patient_level_split(
+            all_ids, val_fraction=profile.val_fraction, seed=profile.seed
+        )
+    elif profile.split == "stratified":
+        split = stratified_patient_split(
+            all_ids,
+            val_fraction=profile.val_fraction,
+            test_fraction=profile.test_fraction,
+            seed=profile.seed,
+        )
+        val_ids = list(split.val)
+    else:
+        raise ValueError(f"unknown split type {profile.split!r} in profile {profile.name!r}")
     return LGGSegmentationDataset.from_root(data_root, val_ids), val_ids
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--variant",
+        choices=tuple(PROFILES),
+        default="v1",
+        help="checkpoint-and-split profile to analyse. v1 (default) is the "
+        "published two-way split and reproduces the v0.1 record; v2 is the "
+        "site-stratified run, analysed on its val split. See PROFILES",
+    )
     parser.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
-    parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
-    parser.add_argument("--records", type=Path, default=DEFAULT_RECORDS)
+    # These three default to None and fall back to the selected profile, so
+    # `--variant v2` needs no other flags; an explicit path still overrides.
+    parser.add_argument("--checkpoint", type=Path, default=None)
+    parser.add_argument("--records", type=Path, default=None)
+    parser.add_argument("--figure-dir", type=Path, default=None)
     parser.add_argument(
         "--reuse-records",
         action="store_true",
@@ -851,8 +957,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-width", type=int, default=32)
     parser.add_argument("--depth", type=int, default=4)
     parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--val-fraction", type=float, default=0.2)
-    parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto", help="auto | cpu | cuda | mps")
     parser.add_argument(
         "--threshold",
@@ -869,45 +973,53 @@ def main(argv: list[str] | None = None) -> int:
         "ungated table; does not affect any other number reported",
     )
     parser.add_argument(
-        "--figure-dir",
-        type=Path,
-        default=Path(__file__).resolve().parents[2] / "docs" / "figures",
-    )
-    parser.add_argument(
         "--skip-gate",
         action="store_true",
         help="report even if the split gate fails (for deliberate threshold sweeps)",
     )
     args = parser.parse_args(argv)
 
+    # The profile owns the split, the gate targets and the artefact paths; those
+    # three cannot be set piecemeal, only the paths overridden. This is what keeps
+    # a v2 run from ever writing over v1's records or being gated against v1.
+    profile = PROFILES[args.variant]
+    checkpoint = args.checkpoint or profile.checkpoint
+    records_path = args.records or profile.records
+    figure_dir = args.figure_dir or profile.figure_dir
+
     from unet_seg.train import resolve_device
 
     device = resolve_device(args.device)
-    dataset, val_ids = build_val_dataset(args.data_root, args.val_fraction, args.seed)
+    dataset, val_ids = build_val_dataset(profile, args.data_root)
 
     model = UNet(in_channels=1, out_channels=1, base_width=args.base_width, depth=args.depth)
-    state = torch.load(args.checkpoint, map_location=device, weights_only=True)
+    state = torch.load(checkpoint, map_location=device, weights_only=True)
     model.load_state_dict(state)
     model.to(device)
     model.eval()
 
-    if args.reuse_records and args.records.is_file():
-        records = read_records(args.records)
-        print(f"records: {args.records} (cached, {len(records)} slices)")
+    print(
+        f"profile: {profile.name}   split: {profile.split}   "
+        f"gate: Dice {profile.expected_dice:.4f} / IoU {profile.expected_iou:.4f}"
+    )
+
+    if args.reuse_records and records_path.is_file():
+        records = read_records(records_path)
+        print(f"records: {records_path} (cached, {len(records)} slices)")
     else:
-        print(f"device: {device}   checkpoint: {args.checkpoint}")
+        print(f"device: {device}   checkpoint: {checkpoint}")
         records = collect_records(
             model, dataset, device, threshold=args.threshold, batch_size=args.batch_size
         )
-        write_records(records, args.records)
-        print(f"records: {args.records} ({len(records)} slices)")
+        write_records(records, records_path)
+        print(f"records: {records_path} ({len(records)} slices)")
 
-    passed = run_split_gate(records, val_ids)
+    passed = run_split_gate(records, val_ids, profile.expected_dice, profile.expected_iou)
     if not passed and not args.skip_gate:
         print(
             "\nGate FAILED -- refusing to report. Every statistic below would be a "
-            "claim about the published checkpoint. Re-check --checkpoint, --seed and "
-            "--val-fraction, or pass --skip-gate if the divergence is intended.",
+            f"claim about the {profile.name} checkpoint. Re-check --variant and "
+            "--checkpoint, or pass --skip-gate if the divergence is intended.",
             file=sys.stderr,
         )
         return 1
@@ -926,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.figures:
         render_figures(
-            model, dataset, records, device, args.figure_dir, threshold=args.threshold
+            model, dataset, records, device, figure_dir, threshold=args.threshold
         )
     return 0
 

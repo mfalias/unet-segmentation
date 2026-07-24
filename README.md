@@ -3,19 +3,28 @@
 2D U-Net for FLAIR abnormality segmentation on the LGG brain-MRI dataset, with a
 containerised FastAPI inference endpoint.
 
-**Status: built end to end; the open work is measurement, not construction.**
+**Status: built end to end, and now measured on a held-out test split.**
 The model is trained and evaluated, its failure modes are characterised
-(see [Results](#results) and [`docs/failure-modes.md`](docs/failure-modes.md)),
+(see [Results](#results) and [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md)),
 the service is built, containerised and verified by actually running the image
 (see [Running the service](#running-the-service)), and the licensing and
 attribution are settled. Nothing below is a stub or a plan.
 
-What is *not* finished is the rigour of the numbers. The reported Dice comes
-from a single patient-level split at one seed, and the validation set was also
-used to choose the checkpoint — so it is a preliminary estimate, not a clean
-generalisation estimate, and a held-out test split is still owed. Figures are
-marked preliminary where they are and the caveats are stated with them rather
-than left implied; read them before quoting any figure from this repo.
+The shipped model is **v0.2** (`unet_v2.pt`), trained on a site-stratified
+three-way split. Its one clean generalisation number is the held-out **test**
+Dice of **0.7732** (95% patient-bootstrap CI [0.677, 0.833]) — the first figure
+in this repo measured on patients used for neither training nor checkpoint
+selection.
+
+**This does not establish that v0.2 beats v0.1.** v0.1 never received a test
+number, so the two cannot be compared on generalisation: v0.1's 0.7906 and
+v0.2's 0.8232 are both *selection* statistics, each the best epoch of a run on
+its own validation split. The test 0.7732 sitting slightly below both is
+expected, not a regression — a best-of-N validation figure is optimistic by
+construction, and a held-out number is what it was always going to regress
+toward. v0.2 ships for a split-independent reason: it removed v0.1's training
+instability (no epoch-14-style collapse), and it is the only checkpoint with a
+held-out estimate at all.
 
 ## Problem
 
@@ -101,7 +110,7 @@ his result, not one reproduced here.
 | | |
 |---|---|
 | **Code** (`src/`, `tests/`, `Dockerfile`) | Apache-2.0 — see [`LICENSE`](LICENSE) |
-| **Trained weights** (`weights-v0.1`) | **CC BY-NC-SA 4.0**, inherited from the training data. **Not available for commercial use.** |
+| **Trained weights** (`weights-v0.2`) | **CC BY-NC-SA 4.0**, inherited from the training data. **Not available for commercial use.** |
 | **Dataset** | Not redistributed. Fetch from Kaggle under CC BY-NC-SA 4.0. |
 
 The code licence does not and cannot extend to the weights: they are a
@@ -136,71 +145,94 @@ vendored or adapted — see
 
 ## Results
 
-**Preliminary.** Validation Dice of roughly **0.71** across the plateau — the
-mean over epochs 17–30 is 0.7112 (sd 0.056), with a best single epoch of
-**0.7906**. IoU over the same range averages 0.5546, best 0.6537.
+The shipped model is **v0.2**. The number to quote is the **held-out test**
+result — 16 patients used for neither training nor checkpoint selection:
 
-The plateau figure is the one to quote. The curve is noisy enough that adjacent
-epochs swing between 0.55 and 0.79, so the best single epoch is the maximum of
-30 draws from a noisy process and overstates what the model reliably does.
-
-| | Dice | IoU |
+| Held-out test (v0.2) | Dice | IoU |
 |---|---|---|
-| Plateau, epochs 17–30 (mean ± sd) | 0.711 ± 0.056 | 0.555 ± 0.064 |
-| Best single epoch (30) | 0.791 | 0.654 |
+| Pooled over 16 patients / 644 slices | **0.7732** | 0.6302 |
+| 95% patient-bootstrap CI (Dice) | [0.6771, 0.8328] | — |
+| Per-patient pooled Dice — min / median / max | 0.322 / 0.788 / 0.872 | — |
 
-Measured on 22 held-out patients / 710 slices, from a single patient-level split
-at one seed. Metrics are pooled across the split rather than averaged per image:
-roughly two thirds of slices contain no abnormality, and a per-image average
-would score an all-background predictor at 0.651 instead of 0.000.
+The confidence interval resamples **patients**, not slices: adjacent slices in
+one scan are near-duplicates, so resampling them would fabricate precision. At
+n=16 the interval is ±0.078, wider than the gap between any two numbers on this
+page — which is the point. This test set can estimate the model but cannot rank
+v0.1 against v0.2. The per-patient spread (0.32 to 0.87) is the real finding; a
+single pooled scalar hides it.
+
+**The validation numbers below are selection statistics, not generalisation
+estimates, and are not comparable across versions.** Each is the best epoch
+chosen over a run, on that run's own validation split (v0.1: 22 random patients;
+v0.2: 16 site-stratified). They describe the ceiling a run reached on data it
+was tuned against, not what it does on unseen data.
+
+| Selection statistic (best-epoch val Dice) | Dice | IoU |
+|---|---|---|
+| v0.1 (`unet_full.pt`, epoch 30, 22 val patients) | 0.7906 | 0.6537 |
+| v0.2 (`unet_v2.pt`, epoch 18, 16 val patients) | 0.8232 | 0.6995 |
+
+Metrics are pooled across the split rather than averaged per image: roughly two
+thirds of slices contain no abnormality, and a per-image average would score an
+all-background predictor at 0.651 instead of 0.000.
+
+### The failure mode changed between versions
+
+The two models fail in opposite directions, and for a reader the direction
+matters more than the pooled number:
+
+- **v0.1 tended to miss lesions.** On tumour-bearing slices its errors were
+  false negatives by 2.71:1, and 26% of those slices scored exactly zero — the
+  lesion was found or it was not, with little in between. A missed lesion is the
+  costly error: nothing on screen to prompt a second look.
+- **v0.2 tends to over-call.** Its errors invert to false-positive-dominated
+  (FN:FP 0.76:1), and it fires on 4.9% of tumour-free slices against v0.1's
+  0.9%. It misses far less (8% of tumour slices score zero, down from 26%) but
+  paints abnormality where there is none more often. An over-call is easier to
+  dismiss at a glance, but it adds review load and erodes trust.
+
+Neither is strictly better; they trade one failure for the other. Full
+breakdowns: [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md) (current)
+and [`docs/failure-modes-v0.1.md`](docs/failure-modes-v0.1.md) (history). The
+comparison is **suggestive only** — the two are measured on different validation
+patients, so the shift is confounded with the change of split and is not by
+itself proof the model changed.
 
 ### What a typical prediction looks like
 
-![Four panels for one held-out validation slice: the FLAIR input, the ground
-truth mask, the model's prediction, and an error map colouring true positives
-green, missed pixels magenta and false positives
-cyan.](docs/figures/val-prediction-example.png)
+![Four panels for one held-out v0.2 validation slice: the FLAIR input, the
+ground truth mask, the model's prediction, and an error map colouring true
+positives green, missed pixels magenta and false positives
+cyan.](docs/figures/v2/val-prediction-example.png)
 
-`TCGA_DU_7013_19860523` slice 23, from a **held-out validation patient** — Dice
-0.8021 at threshold 0.5, against 1058 true-positive, 301 missed and 221
+`TCGA_DU_6400_19830518` slice 31, from a **held-out validation patient** — Dice
+0.8559 at threshold 0.5, against 1,428 true-positive, 62 missed and 419
 false-positive pixels.
 
-**This slice was not chosen for looking good.** Of the 248 tumour-bearing
-validation slices, its per-slice Dice (0.8021) and its lesion area (1359 px) are
-both about as close as any slice gets to the medians of that population —
-0.8050 and 1340 px respectively. The error map is the point: the model recovers
-the bulk of the lesion but loses the upper lobe entirely and over-calls slightly
-along the lateral margin, which is the characteristic shape of its errors rather
-than an unlucky case.
+**This slice was not chosen for looking good.** Of the 192 tumour-bearing v0.2
+validation slices, its per-slice Dice (0.8559) and lesion area (1,490 px) both
+sit almost exactly on that population's medians — 0.8429 and 1,518 px. The error
+map is the point: the model recovers the lesion almost whole and errs by
+over-calling along the medial margin — the characteristic shape of v0.2's errors
+rather than an unlucky case.
 
 One slice is an illustration, not evidence, and a *median* slice hides the
-spread: per-slice Dice across those 248 slices has a heavy left tail, with 65 of
-them — 26% — scoring exactly 0.000, i.e. the lesion was missed outright. Read
-the panels as "what a mid-range success looks like", not as typical performance.
-Overlays for those complete misses are in
-[`docs/failure-modes.md`](docs/failure-modes.md).
-
-The figure is generated, not hand-made — `python -m unet_seg.failure_analysis
---figures` re-renders it, and picks the slice by that median rule rather than by
-eye.
+spread: 8.3% of tumour-bearing slices still score exactly 0.000 and 62.5% score
+above 0.8. Read the panels as "what a mid-range success looks like", not as
+typical performance. The figure is generated, not hand-made — `python -m
+unet_seg.failure_analysis --variant v2 --figures` re-renders it and picks the
+slice by that median rule rather than by eye.
 
 **Caveats, in the order they matter:**
 
-- **The validation set was used to select the checkpoint, so this is not yet a
-  clean generalisation estimate.** A three-way train/validation/test split is
-  planned, and the final number should come from data never used for selection.
-- Single split, single seed, no error bars — a different split could move these
-  numbers and nothing here says by how much.
-- The run had not converged: the best epoch was the last one.
-- **The weakness is detection, not delineation.** On tumour-bearing slices the
-  model does not miss *a bit* — it either finds the lesion and segments it well
-  or returns nothing: 26% score exactly 0.000, 51% score above 0.8, and only 6%
-  land in between. Pooled Dice over just the slices it did not miss outright is
-  **0.8544**, at the reference oracle's level. Empty slices are not the problem
-  (99.1% correctly left empty, 727 false-positive pixels in total), and the
-  misses are not near-misses — dropping the threshold to 0.05 recovers one of
-  the 65. Full breakdown, with the per-slice data, in
-  [`docs/failure-modes.md`](docs/failure-modes.md).
+- **The held-out test number is one split at one seed.** 16 patients, ±0.078 at
+  95%; it estimates the model but cannot rank v0.1 against v0.2, and a different
+  split could move it.
+- **The validation numbers selected their checkpoints**, so they are not
+  generalisation estimates and are not comparable across versions — see above.
+- **The failure mode is over-call, not miss** (v0.2): empty-slice false
+  positives rose sharply from v0.1 while the detection weakness eased. Full
+  breakdown in [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md).
 
 **Benchmark.** The dataset author's pretrained model reports ~0.84 Dice, which
 is the target to reach. That figure is his result, not one reproduced here; see
@@ -217,18 +249,21 @@ Method notes and the full per-epoch curve are in [`PLAN.md`](PLAN.md).
 ### 1. Get the weights
 
 Not committed — 31 MB — so they ship as a release asset under the tag
-`weights-v0.1` rather than in the repo:
+`weights-v0.2` rather than in the repo:
 
 ```bash
-gh release download weights-v0.1 --pattern 'unet_full.pt' --dir models/
+gh release download weights-v0.2 --pattern 'unet_v2.pt' --dir models/
 ```
 
 No authentication needed. If you would rather not install `gh`:
 
 ```bash
-curl -L -o models/unet_full.pt \
-  https://github.com/mfalias/unet-segmentation/releases/download/weights-v0.1/unet_full.pt
+curl -L -o models/unet_v2.pt \
+  https://github.com/mfalias/unet-segmentation/releases/download/weights-v0.2/unet_v2.pt
 ```
+
+The previous checkpoint stays available as `weights-v0.1` (`unet_full.pt`) for
+reproducing the v0.1 record.
 
 Alternatively train your own and point `UNET_MODEL_PATH` at the result — see
 [Reproducing](PLAN.md#reproducing). The service reports whichever checkpoint it
@@ -260,7 +295,7 @@ release asset, `docker run` against it, get a prediction. The checkpoint hash at
 > is, `/tmp` is **not**. Mounting a path outside the shared set does not error;
 > Docker creates an empty directory inside the VM and mounts that, so the
 > service starts against no weights. It fails loudly when it does (`no
-> checkpoint at /app/models/unet_full.pt`), but the *cause* is the mount, not a
+> checkpoint at /app/models/unet_v2.pt`), but the *cause* is the mount, not a
 > missing download.
 
 The x86_64 build is *not* verified — wheel availability was confirmed by
@@ -277,7 +312,7 @@ PYTHONPATH=src uvicorn unet_seg.service.app:app --port 8000
 
 ```bash
 curl -s localhost:8000/health
-# {"status":"ok","model_version":"sha256:aeefc7126250","device":"cpu",
+# {"status":"ok","model_version":"sha256:9f393f0585d5","device":"cpu",
 #  "base_width":32,"depth":4}
 
 # JSON: mask as a base64 PNG, plus metadata
@@ -312,7 +347,7 @@ paths produce identical tensors — see [Method](#method).
 
 | Variable | Default | |
 |---|---|---|
-| `UNET_MODEL_PATH` | `models/unet_full.pt` | checkpoint to load |
+| `UNET_MODEL_PATH` | `models/unet_v2.pt` | checkpoint to load |
 | `UNET_BASE_WIDTH` | `32` | must match how the checkpoint was trained |
 | `UNET_DEPTH` | `4` | as above |
 | `UNET_DEVICE` | `auto` | `auto` picks CUDA or CPU, never MPS |
@@ -333,7 +368,7 @@ One JSON object per request on stdout:
 {"ts":"2026-07-21T09:12:16.819+00:00","level":"INFO","message":"request",
  "request_id":"824b309a-…","method":"POST","path":"/predict","status":200,
  "latency_ms":238.49,"bytes":203102,"input":{"h":256,"w":256},
- "model_version":"sha256:aeefc7126250","device":"cpu","threshold":0.5,
+ "model_version":"sha256:9f393f0585d5","device":"cpu","threshold":0.5,
  "inference_ms":194.31,"foreground_fraction":0.099457}
 ```
 
@@ -364,7 +399,8 @@ configs/        training/inference config
 data/           gitignored — see fetch instructions above
 models/         gitignored — weights, fetched from a release asset
 tests/          pytest
-docs/           EDA notes, figures, failure-modes.md, per-slice val records
+docs/           EDA notes, figures (v0.1 + v2/), failure-modes-v0.1.md and
+                -v0.2.md, per-slice val records (v0.1 + v2)
 Dockerfile      inference service image (CPU-only torch)
 ```
 
@@ -377,7 +413,7 @@ without standing up a server, and `app.py` is a thin HTTP adapter over it.
 **Code: [Apache-2.0](LICENSE).** Covers `src/`, `tests/`, `Dockerfile` and the
 committed configuration and documentation.
 
-**Trained weights (`weights-v0.1`): CC BY-NC-SA 4.0** — inherited from the
+**Trained weights (`weights-v0.2`): CC BY-NC-SA 4.0** — inherited from the
 training data, **not available for commercial use**. The Apache licence does not
 extend to them.
 

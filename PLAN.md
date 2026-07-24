@@ -106,7 +106,7 @@ correct. Pooling is the only version of this metric that tells the truth here.
 ## Failure modes are characterised: it is a detection problem
 
 Added 2026-07-22, closing "next steps" item 7. Full write-up with figures in
-[`docs/failure-modes.md`](docs/failure-modes.md); the per-slice counts every
+[`docs/failure-modes-v0.1.md`](docs/failure-modes-v0.1.md); the per-slice counts every
 number rests on are committed at `docs/val-slice-records.csv`, so the findings
 can be re-derived without the dataset or the checkpoint. Produced by
 `src/unet_seg/failure_analysis.py`, which gates on reproducing 0.7906/0.6537
@@ -204,9 +204,11 @@ untested direction.
 
 ## Known problems
 
-The three below are v1's, and v1 is still the shipped model. v2 changed the first
-two — see the section above — but has no test number yet, so nothing here is
-retired.
+These are v0.1's, kept as the record of what the first run was. **v0.2 is now the
+shipped model** and addressed most of them — see the sections above: the cosine
+schedule removed the instability, training to a cosine horizon retired the
+non-convergence, and the three-way split plus a scored held-out test retired the
+last. Single-seed-per-split is still true and is the one that remains.
 
 **The run had not converged.** Best Dice was the *final* epoch (30). The curve
 was still climbing. More epochs will likely help; how much is unknown.
@@ -226,35 +228,50 @@ clipping. Consequences:
 seed 0. No error bars. A different split could move these numbers materially and
 nothing here says by how much.
 
-**No held-out test set.** The 22-patient val split has been used to select the
-checkpoint, so it is no longer a clean estimate of generalisation. Reporting it
-as a final result would overstate.
+**No held-out test set — resolved 2026-07-24.** v0.1's 22-patient val split was
+used to select its checkpoint, so it was never a clean estimate of
+generalisation. v0.2 added a stratified three-way split whose test side was
+scored once (pooled Dice 0.7732, CI [0.677, 0.833]) — see the section below.
+v0.1 itself still has no test number, so its val figures stay selection
+statistics.
+
+## The held-out test score — v2 ships on this
+
+Added 2026-07-24, closing the NEXT-UP item that stood here. The 16 test patients
+in `models/split_v2.json` were scored **once**, through a separate entry point
+(`src/unet_seg/heldout_eval.py` — not a flag on `train`, so training can never
+reach the test set by accident) against exactly one checkpoint chosen before
+looking: `models/unet_v2.pt`, epoch 18. The manifest gate ran first and
+reproduced all three id lists from seed 0 exactly, as it did on 2026-07-23.
+
+**Pooled test Dice 0.7732 / IoU 0.6302** on 16 patients / 644 slices.
+
+- **95% patient-bootstrap CI (Dice) [0.6771, 0.8328]**, ±0.078 — resampling
+  patients, not slices, since slices within a scan are near-duplicates and
+  resampling them would fabricate precision. The forecast ±0.11 was a little
+  pessimistic; the measured interval is tighter but the conclusion is unchanged.
+- **Per-patient pooled Dice 0.322 / 0.788 / 0.872** (min / median / max). The
+  distribution is the finding, as it was for v1 (0.10–0.95).
+
+**This is the only clean generalisation number in the repo, and it settles
+less than it looks.** The interval is wider than the gap between any two of the
+headline figures, so it **cannot rank v0.1 against v0.2**. v0.1's 0.7906 and
+v0.2's 0.8232 are both selection statistics on different, differently-sized val
+splits; v0.1 has no test number at all, so no held-out comparison exists. The
+test 0.7732 sitting just below both is expected — a best-of-N val figure is
+optimistic by construction. v0.2 ships for the split-independent reason (it
+removed v0.1's training instability) plus being the only checkpoint measured on
+held-out data — **not** on a demonstrated accuracy gain.
+
+One consequence for the figure: `TCGA_DU_7013` — the patient in v0.1's README
+example — is in v0.2's *training* set, so that figure was a training-set example
+for the shipped model. The README figure was regenerated from a v0.2 val patient
+(`TCGA_DU_6400` slice 31) by the same median rule.
+
+Not touched here: the `weights-v0.2` release is held; the canonical CV-claims
+registry is updated separately, not from this repo.
 
 ## Next, roughly in order of expected value
-
-**NEXT UP — score the held-out test split, once. Not started.**
-
-The 16 test patients in `models/split_v2.json` have never been loaded or scored;
-`build_loaders` builds no loader for them, so the discipline is structural rather
-than remembered. Scoring them is **irreversible** — once looked at, that split
-stops being clean and there is no second one. So:
-
-- Write it as a **separate entry point**, not a flag on `train`, so training can
-  never reach the test set by accident.
-- Report **per-patient bootstrap CI** (resample patients, not slices — slices
-  within a scan are near-duplicates and resampling them would fabricate
-  precision) alongside pooled Dice, plus per-patient **min / median / max**,
-  because the distribution is the finding: v1's ran 0.10–0.95.
-- Expect the interval to be **wide, ~±0.11 at n=16**, which is wider than any
-  gain v2 plausibly delivers. Say so rather than quoting a point estimate that
-  reads as an improvement.
-- Score exactly one checkpoint, chosen before looking. Do this **with a clear
-  head**, not at the end of a session.
-
-Verify against the manifest before running: re-deriving the split from seed 0
-must reproduce all three id lists exactly (it did on 2026-07-23).
-
----
 
 1. ~~**Cosine LR schedule + grad clipping**~~ — **done 2026-07-23.** Delivered
    stability, not headroom. See [The v2 run](#the-v2-run-stability-without-headroom).
@@ -268,16 +285,26 @@ must reproduce all three id lists exactly (it did on 2026-07-23).
    a check that seed 0 still reproduces the exact 22 v1 val patients recorded in
    `docs/val-slice-records.csv` — that gate is what keeps v1 reproducible.
    **The number this was built to produce has not been taken yet — see NEXT UP.**
-4. **Sweep `pos_weight` over {4, 8, 16}** — note the range moved *up* from
-   {2, 4, 8} on 2026-07-22. The failure analysis shows the model far to the
-   conservative side of a Dice-optimal operating point (FN:FP = 2.71:1, 727 FP
-   px in total across 462 empty slices), so more foreground pressure is the
-   better guess. Held loosely: the same reasoning predicted a lower threshold
-   would help and item 8 measured that it does not. `pos_weight` at least
-   changes what is *learned* rather than where the boundary sits, which is why
-   it survives that result. ~2.5h per point serially; still only worth it
-   once the schedule is fixed and the curve is stable enough for a comparison to
-   mean anything.
+4. **Sweep `pos_weight` — direction needs re-derivation from v2's numbers.**
+   The recorded rationale (below) argued the range should move *up* toward {8,
+   16} because v0.1 sat far to the conservative side of a Dice-optimal operating
+   point (FN:FP = 2.71:1, 727 FP px total across 462 empty slices) — the model
+   looked under-confident, so push it harder. **v0.2 refutes the premise, not
+   just the prediction.** At the *same* `pos_weight = 4.0`, v0.2's val split is
+   now FP-dominated (FN:FP = 0.76:1) and fires on 4.9% of empty slices for
+   10,480 FP px — ~14× v0.1's false-positive area. The model is no longer
+   under-confident there, so raising `pos_weight` is no longer the supported
+   direction; if anything the sweep should reconsider its lower end. Held with
+   the usual caveat, and one more: the shift is **confounded with the split
+   change** (v0.1 val was 22 random patients, v0.2 val 16 stratified), so this is
+   a reason to re-derive the sweep range from a v2 baseline, not to flip it
+   confidently. See [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md).
+   ~2.5h per point serially.
+
+   *Superseded rationale (v0.1, kept for the record):* range moved up from {2,
+   4, 8} on 2026-07-22 on the under-confidence argument above; held loosely
+   because the same "push it harder" reasoning predicted a lower threshold would
+   help and item 8 measured that it does not.
 5. **Augmentation** (flips, small rotations) — 88 training patients is not many.
 6. **Do the complete misses concentrate by institution? New 2026-07-22.** The
    two patients holding 17 of the 19 large complete misses — `TCGA_DU_5872` and
@@ -310,8 +337,10 @@ must reproduce all three id lists exactly (it did on 2026-07-23).
    code → institution mapping against the TCGA source-site table rather than
    inferring it; only DU = Duke is asserted here.
 7. ~~Failure-mode review~~ — **done 2026-07-22**, see above and
-   [`docs/failure-modes.md`](docs/failure-modes.md). It is a detection problem,
-   not a segmentation one, and empty slices are not the issue.
+   [`docs/failure-modes-v0.1.md`](docs/failure-modes-v0.1.md). It is a detection
+   problem, not a segmentation one, and empty slices are not the issue. (v0.2's
+   own failure analysis, on its val split, is in
+   [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md).)
 8. ~~Threshold sweep~~ — **done 2026-07-22, and the answer is no.** Split out of
    item 7 so the main report stayed at the deployed threshold, then run as its
    own ungated table (`--threshold-sweep`). Lowering the threshold from 0.5 to

@@ -32,7 +32,7 @@ USER appuser
 
 ENV PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1 \
-    UNET_MODEL_PATH=/app/models/unet_full.pt \
+    UNET_MODEL_PATH=/app/models/unet_v2.pt \
     UNET_DEVICE=cpu
 
 EXPOSE 8000

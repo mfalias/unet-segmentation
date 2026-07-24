@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_MODEL_PATH = REPO_ROOT / "models" / "unet_full.pt"
+DEFAULT_MODEL_PATH = REPO_ROOT / "models" / "unet_v2.pt"
 
 ENV_PREFIX = "UNET_"
 

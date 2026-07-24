@@ -1,15 +1,28 @@
-# Failure modes on the validation split
+# Failure modes on the validation split — v0.1 (historical)
+
+> **This is the v0.1 analysis, kept deliberately as history and not updated.** It
+> describes `weights-v0.1` (`unet_full.pt`) on the original two-way 88/22 patient
+> split. Every number below is pinned to *that* checkpoint on *that* split — the
+> gate reproduces **0.7906 / 0.6537** exactly, which is what keeps the v0.1
+> record independently verifiable — and none of it has been touched to reflect
+> v0.2. The shipped model is now v0.2; its failure analysis, on the
+> site-stratified validation split, is in
+> [`failure-modes-v0.2.md`](failure-modes-v0.2.md). Read the two side by side
+> with care: they are measured on **different validation patients** (22 drawn at
+> random here, 16 stratified there), so a difference between them is not by
+> itself a change in the model.
+>
+> Reproduce this document from the default (v1) profile:
+> ```bash
+> PYTHONPATH=src python -m unet_seg.failure_analysis --reuse-records    # from cache
+> PYTHONPATH=src python -m unet_seg.failure_analysis --figures          # full run
+> PYTHONPATH=src python -m unet_seg.failure_analysis --threshold-sweep  # + the sweep
+> ```
 
 Written 2026-07-22. Produced by `src/unet_seg/failure_analysis.py`; every number
 below can be re-derived from `docs/val-slice-records.csv`, which holds the
 per-slice pixel counts and is committed precisely so this can be checked without
 the dataset or the checkpoint on disk.
-
-```bash
-PYTHONPATH=src python -m unet_seg.failure_analysis --figures          # full run
-PYTHONPATH=src python -m unet_seg.failure_analysis --reuse-records    # from cache
-PYTHONPATH=src python -m unet_seg.failure_analysis --threshold-sweep  # + the sweep
-```
 
 The run is gated: it recomputes pooled Dice/IoU from the per-slice counts and
 refuses to report unless they reproduce the published **0.7906 / 0.6537** on 22

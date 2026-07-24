@@ -22,10 +22,14 @@ import torch
 from PIL import Image
 
 from unet_seg.failure_analysis import (
+    EXPECTED_DICE,
+    EXPECTED_IOU,
+    PROFILES,
     SliceRecord,
     pooled_dice_iou,
     read_records,
     render_panels,
+    run_split_gate,
     write_records,
 )
 from unet_seg.train import SegmentationMetrics
@@ -80,6 +84,60 @@ def test_relative_position_spans_the_scan():
 
 def test_relative_position_of_a_single_slice_scan_does_not_divide_by_zero():
     assert record(slice_index=1, n=1).relative_position == 0.0
+
+
+# --- the analysis profiles and the gate --------------------------------------
+
+
+def test_v1_profile_targets_are_pinned():
+    """v0.1's gate targets and split must not drift when v2 support is added.
+
+    Reproducing 0.7906 / 0.6537 on the two-way 88/22 split is what makes the
+    repository's v0.1 record independently verifiable. This is the guard against
+    a refactor for v2 quietly moving v1's numbers or its split -- the exact
+    collateral damage the parameterisation was meant to avoid.
+    """
+    v1 = PROFILES["v1"]
+    assert (v1.expected_dice, v1.expected_iou) == (0.7906, 0.6537)
+    assert v1.split == "two_way"
+    assert (v1.val_fraction, v1.test_fraction, v1.seed) == (0.2, None, 0)
+    assert v1.checkpoint.name == "unet_full.pt"
+    assert v1.records.name == "val-slice-records.csv"
+    assert v1.figure_dir.name == "figures"
+    # The backwards-compatible module aliases must still be v1's.
+    assert (EXPECTED_DICE, EXPECTED_IOU) == (0.7906, 0.6537)
+
+
+def test_v2_profile_targets_and_isolated_artefacts():
+    """v0.2 is gated at its own numbers and writes to its own paths.
+
+    Distinct records and figure paths are what guarantee a v2 run can never
+    overwrite v1's committed history (docs/val-slice-records.csv, the root
+    figures dir), so they are pinned here alongside the gate targets.
+    """
+    v2 = PROFILES["v2"]
+    assert (v2.expected_dice, v2.expected_iou) == (0.8232, 0.6995)
+    assert v2.split == "stratified"
+    assert (v2.val_fraction, v2.test_fraction, v2.seed) == (0.15, 0.15, 0)
+    assert v2.checkpoint.name == "unet_v2.pt"
+    assert v2.records.name == "val-slice-records-v2.csv"
+    assert v2.records.name != PROFILES["v1"].records.name
+    assert v2.figure_dir != PROFILES["v1"].figure_dir
+
+
+def test_split_gate_passes_only_within_tolerance():
+    """The gate must pass on the exact targets and fail off them.
+
+    A record whose pooled Dice/IoU equal the expected values passes; nudging the
+    expectation past the tolerance flips it to a fail. This exercises the gate
+    logic itself independently of any checkpoint.
+    """
+    # One record with pooled Dice = 2*80/(100+100) = 0.8, IoU = 80/120 = 0.6667.
+    records = [record(gt_area=100, pred_area=100, tp=80)]
+    dice, iou = pooled_dice_iou(records)
+    assert run_split_gate(records, ["P1"], expected_dice=dice, expected_iou=iou)
+    assert not run_split_gate(records, ["P1"], expected_dice=dice + 0.01, expected_iou=iou)
+    assert not run_split_gate(records, ["P1"], expected_dice=dice, expected_iou=iou - 0.01)
 
 
 # --- the gate's arithmetic ---------------------------------------------------
