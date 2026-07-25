@@ -13,11 +13,16 @@ reloading the checkpoint). Reference oracle for this dataset is ~0.84 Dice, so
 this is in a plausible range — close enough to be believable, not so close as to
 suggest leakage.
 
-Artifacts (gitignored):
+Artifacts from this v1 run (gitignored):
 
 - `models/unet_full.pt` — best-val-Dice weights, epoch 30
 - `models/history_pw4.csv` — per-epoch curve
 - `models/train_pw4.log` — full run log
+
+**v2's equivalents are tracked, not gitignored** — `models/history_v2.csv`,
+`models/split_v2.json` and `models/train_v2.log` are in the tree, so the v2 run
+can be re-derived from a clean checkout. See "The v2 run" below. Only the
+checkpoints stay out (weights ship as releases: `weights-v0.1`, `weights-v0.2`).
 
 ## The service is built and verified, not just written
 
