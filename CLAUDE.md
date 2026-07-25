@@ -10,11 +10,9 @@ so *how a number was obtained* matters more than the number.
 - **Commit messages:** `type: summary` subject (`feat:`, `docs:`, `test:`, `build:`,
   `refactor:`, `chore:`), lowercase, stating the finding rather than the diff
   ("the weakness is detection, not delineation" over "update docs"). The body is prose
-  explaining *why*, including what was measured and what stays unverified. Trailers:
-  ```
-  Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
-  Claude-Session: <session url>
-  ```
+  explaining *why*, including what was measured and what stays unverified. **No trailers
+  by standing rule** — neither a co-author nor a session link is added automatically.
+  Both are per-commit decisions.
 - Run things through the venv with the src path: `PYTHONPATH=src .venv/bin/python -m …`,
   tests with `.venv/bin/python -m pytest -q`.
 
