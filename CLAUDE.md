@@ -15,7 +15,8 @@ so *how a number was obtained* matters more than the number.
   Both are per-commit decisions.
 - Run things through the venv with the src path: `PYTHONPATH=src .venv/bin/python -m …`,
   tests with `.venv/bin/python -m pytest -q`.
-
+- For code, docs, and plans: state success criteria before drafting; self-critique against them before delivering.
+  
 ## Versioning and the v1 gate
 
 - **v1's committed metrics must stay reproducible from seed 0, forever, and adding a
