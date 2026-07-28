@@ -81,6 +81,11 @@ The discipline that cost the real debugging.
   path alone unless the task is explicitly about it.
 - **Goal-driven.** Turn the task into verifiable success criteria up front, then prove
   you met them — a run, a test, a gate that passed, not an assertion that it should.
+- **Model choice.** Opus for anything touching splits, metrics, version gates, or README
+  claims — the judgement here is whether a number may be *stated*, not whether code runs.
+  Sonnet is fine for service code, packaging, and tests that don't assert on a gate
+  target. If work surfaces a decision mid-task, stop and raise it rather than deciding it
+  on whichever model is loaded.
 
 ## Reference
 
