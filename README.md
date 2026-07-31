@@ -3,6 +3,16 @@
 2D U-Net for FLAIR abnormality segmentation on the LGG brain-MRI dataset, with a
 containerised FastAPI inference endpoint.
 
+**There are two things here, and they are meant to be read separately.** The
+engineering is a trained model behind a container whose predictions are verified
+pixel-identical to the host's. The statistics are a set of **sampling-unit
+decisions** — how patients were split, how the metric was pooled, how the
+interval was resampled — each made deliberately, each stated with its reason,
+and together deciding which one of the five Dice figures on this page may be
+quoted. If you read one section, read
+[How this was measured, and why](#how-this-was-measured-and-why): it is the part
+that would still matter if the model were worse.
+
 **Status: built end to end, and now measured on a held-out test split.**
 The model is trained and evaluated, its failure modes are characterised
 (see [Results](#results) and [`docs/failure-modes-v0.2.md`](docs/failure-modes-v0.2.md)),
@@ -142,6 +152,44 @@ alongside a checkpoint and kept in sync with it.
 The dataset author's pretrained model is used only as a reference oracle, never
 vendored or adapted — see
 [Data provenance and attribution](#data-provenance-and-attribution).
+
+## How this was measured, and why
+
+Three decisions determine every number below. They are collected here because
+each is stated in its own section as a passing remark, and read that way none of
+them looks like a choice — the point is that **all three are choices, and they
+deliberately do not use the same unit.**
+
+| | Unit | Why that unit |
+|---|---|---|
+| **The split** | **patient** | Adjacent slices in one scan are near-duplicates. A slice-level split puts copies of the same anatomy on both sides of the boundary, and the metric measures memorisation while looking like generalisation. |
+| **The metric** | **slice**, pooled | About two thirds of slices contain no abnormality. Averaging Dice per image scores an all-background predictor at **0.651**; pooling scores it at **0.000**. Per-image averaging rewards predicting nothing. |
+| **The interval** | **patient**, resampled | The bootstrap resamples the 16 test patients, not the 644 slices. Resampling near-duplicate slices treats them as independent observations and fabricates precision — it would narrow the interval without adding information. |
+
+**The metric pools over slices while the interval resamples patients, and that
+mismatch is intentional.** Pooling asks *how much abnormality was correctly
+segmented across this data*, where every slice is evidence. The interval asks
+*how far this estimate would move on a different sample of patients*, where the
+independent draw is a person, not a slice. Using patients for both would discard
+the tumour-free slices that make the pooled metric honest; using slices for both
+would report a confidence it has not earned.
+
+**And one decision about which number is quotable.** Three model-level pooled
+Dice figures appear on this page — the held-out test 0.7732, and the two
+validation figures 0.7906 (v0.1) and 0.8232 (v0.2). **Exactly one of the three
+estimates generalisation: the test 0.7732.**
+The two validation figures are *best-epoch* numbers — the maximum of a sequence
+chosen on the split it was maximised over — so they are selection statistics and
+optimistic by construction. The held-out set was scored once, after selection was
+finished, and is never a tuning surface (structurally: `build_loaders` never
+constructs a test loader, so training cannot score a split it has no loader for).
+
+**What this buys, stated plainly:** the interval is wide enough — [0.6771,
+0.8328] on 16 patients — that this test set **cannot rank v0.1 against v0.2**,
+and the README says so rather than reaching for the two validation numbers that
+appear to. That is the whole return on the discipline: it produces one
+number that can be defended and two that may not be quoted, instead of three
+that could all be quoted and none defended.
 
 ## Results
 
