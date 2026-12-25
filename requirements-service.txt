@@ -1,11 +1,10 @@
 # Runtime dependencies for the inference service only.
 #
-# Deliberately narrower than requirements.txt, which carries the training and
-# analysis stack (pandas, scikit-learn, matplotlib, kaggle, torchvision). None
-# of that is reachable from the service: app.py imports model, data and the
-# service package, and data.py needs only numpy, torch and pillow. Shipping the
-# training stack in the serving image would add hundreds of MB of code that can
-# never run, and every dependency in an image is something to patch.
+# requirements.txt carries these same pins plus the test tools (pytest and
+# httpx), so a version changed here has to be changed there too. The test tools
+# are not reachable from the service: app.py imports model, data and the service
+# package, and data.py needs only numpy, torch and pillow. They stay out of the
+# serving image because every dependency in an image is something to patch.
 #
 # Pinned because this file builds a deployment artefact -- an image that
 # silently changes behaviour between builds is not reproducible.
@@ -18,7 +17,7 @@
 
 torch==2.13.0
 numpy==2.5.1
-pillow==12.3.0
+pillow==13.0.0
 
 fastapi==0.139.2
 uvicorn[standard]==0.51.0
