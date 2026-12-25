@@ -18,13 +18,15 @@ from __future__ import annotations
 import io
 import json
 import logging
+import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 from unet_seg.model import UNet
 from unet_seg.service.app import app
@@ -42,15 +44,18 @@ requires_real_checkpoint = pytest.mark.skipif(
 
 
 def _slice_bytes(
-    height: int = EXPECTED_HW[0], width: int = EXPECTED_HW[1], channels: int = 3
+    height: int = EXPECTED_HW[0],
+    width: int = EXPECTED_HW[1],
+    channels: int = 3,
+    fmt: str = "TIFF",
 ) -> bytes:
-    """A valid-looking uploaded slice, as TIFF bytes."""
+    """A valid-looking uploaded slice, as TIFF bytes unless told otherwise."""
     rng = np.random.default_rng(0)
     array = rng.integers(0, 256, size=(height, width, channels), dtype=np.uint8)
     if channels == 1:
         array = array[:, :, 0]
     buffer = io.BytesIO()
-    Image.fromarray(array).save(buffer, format="TIFF")
+    Image.fromarray(array).save(buffer, format=fmt)
     return buffer.getvalue()
 
 
@@ -214,6 +219,93 @@ def test_bad_input_is_refused_with_an_explanation(
     response = client.post("/predict", files=_upload(name=name, data=data))
     assert response.status_code == 422
     assert expected in response.json()["detail"]
+
+
+# --- upload limits -----------------------------------------------------------
+
+# Written out rather than imported from the app, so a change to the limit has to
+# be made in two places on purpose.
+TWO_MB = 2 * 1024 * 1024
+
+
+def _png_claiming(height: int, width: int) -> bytes:
+    """A tiny PNG whose header claims a size its pixel data does not have."""
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        checksum = struct.pack(">I", zlib.crc32(kind + body))
+        return struct.pack(">I", len(body)) + kind + body + checksum
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b""))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_oversized_png_is_refused_without_being_decoded(client: TestClient, monkeypatch):
+    """The size is in the header, so a wrong one must cost no decoding.
+
+    Height and width differ so that a message with the two swapped fails too:
+    PIL reports (width, height), numpy (height, width).
+    """
+    decoded = []
+    original = PngImagePlugin.PngImageFile.load
+
+    def recording_load(self):
+        decoded.append(self.size)
+        return original(self)
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", recording_load)
+    data = _slice_bytes(height=512, width=1024, fmt="PNG")
+    assert len(data) < TWO_MB, "must be refused for its shape, not its bytes"
+
+    response = client.post("/predict", files=_upload(name="big.png", data=data))
+    assert response.status_code == 422
+    assert "expected a 256x256 image, got 512x1024" in response.json()["detail"]
+    assert decoded == [], "the image was decoded before its size was checked"
+
+
+def test_other_image_formats_are_refused(client: TestClient):
+    """Native size and readable by PIL, but not a format the service accepts."""
+    data = _slice_bytes(fmt="BMP")
+    response = client.post("/predict", files=_upload(name="slice.bmp", data=data))
+    assert response.status_code == 422
+    assert "could not decode" in response.json()["detail"]
+
+
+def test_image_over_the_pixel_limit_is_refused(client: TestClient):
+    """PIL raises DecompressionBombError here, which is not an OSError."""
+    side = 20_000
+    assert side * side > 2 * Image.MAX_IMAGE_PIXELS, "must be past PIL's hard limit"
+    data = _png_claiming(height=side, width=side)
+    response = client.post("/predict", files=_upload(name="bomb.png", data=data))
+    assert response.status_code == 422
+
+
+def test_upload_over_two_megabytes_is_refused(client: TestClient):
+    """A valid slice padded one byte past the limit, so only its length is wrong."""
+    data = _slice_bytes().ljust(TWO_MB + 1, b"\0")
+    response = client.post("/predict", files=_upload(data=data))
+    assert response.status_code == 413
+
+
+def test_upload_of_exactly_two_megabytes_is_accepted(client: TestClient):
+    data = _slice_bytes().ljust(TWO_MB, b"\0")
+    assert client.post("/predict", files=_upload(data=data)).status_code == 200
+
+
+def test_the_size_limit_is_documented(client: TestClient):
+    responses = client.get("/openapi.json").json()["paths"]["/predict"]["post"]["responses"]
+    assert "413" in responses
+
+
+@pytest.mark.parametrize("name, fmt", [("slice.png", "PNG"), ("slice.tif", "TIFF")])
+def test_native_size_png_and_tiff_are_accepted(client: TestClient, name: str, fmt: str):
+    response = client.post("/predict", files=_upload(name=name, data=_slice_bytes(fmt=fmt)))
+    assert response.status_code == 200
+    assert response.json()["input"] == {"height": 256, "width": 256, "channels": 3}
 
 
 # --- logging -----------------------------------------------------------------
