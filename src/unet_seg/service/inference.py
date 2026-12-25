@@ -37,6 +37,10 @@ from unet_seg.service.config import Settings
 # reuses the shared function untouched and changes only this constant.
 EXPECTED_HW = (256, 256)
 
+# The formats the service documents. Naming them stops Pillow from trying its
+# other decoders on whatever bytes a caller sends.
+ACCEPTED_FORMATS = ["PNG", "TIFF"]
+
 
 def decode_and_preprocess(data: bytes, source: str | None = None) -> torch.Tensor:
     """Uploaded image bytes -> the model's input tensor, ``(1, H, W)`` float32.
@@ -48,26 +52,30 @@ def decode_and_preprocess(data: bytes, source: str | None = None) -> torch.Tenso
     the training path never applied.
 
     Raises:
-        ValueError: if the bytes are not a decodable image, are not the native
-            training resolution, or fail the shared input contract.
+        ValueError: if the bytes are not a decodable PNG or TIFF, claim more
+            pixels than PIL allows, are not the native training resolution, or
+            fail the shared input contract.
     """
     try:
-        with Image.open(io.BytesIO(data)) as handle:
+        with Image.open(io.BytesIO(data), formats=ACCEPTED_FORMATS) as handle:
+            # The size is in the header, so a wrong one is refused before any
+            # pixels are decoded. PIL reports (width, height).
+            width, height = handle.size
+            if (height, width) != EXPECTED_HW:
+                raise ValueError(
+                    f"expected a {EXPECTED_HW[0]}x{EXPECTED_HW[1]} image, got "
+                    f"{height}x{width}; this model was trained only on "
+                    f"native-resolution LGG slices and resizing to fit would apply a "
+                    f"transform the training data never saw"
+                )
             # PIL decodes lazily; force it inside the `try` so a truncated or
             # corrupt file surfaces here as a clean ValueError rather than
             # somewhere further down as an OSError mid-request.
             handle.load()
             image = np.asarray(handle)
-    except (UnidentifiedImageError, OSError) as exc:
+    # DecompressionBombError is not an OSError, so it has to be named.
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise ValueError(f"could not decode image: {exc}") from exc
-
-    if image.ndim >= 2 and tuple(image.shape[:2]) != EXPECTED_HW:
-        raise ValueError(
-            f"expected a {EXPECTED_HW[0]}x{EXPECTED_HW[1]} image, got "
-            f"{image.shape[0]}x{image.shape[1]}; this model was trained only on "
-            f"native-resolution LGG slices and resizing to fit would apply a "
-            f"transform the training data never saw"
-        )
 
     return preprocess_flair(image, source=source)
 

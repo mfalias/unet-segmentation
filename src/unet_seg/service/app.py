@@ -33,6 +33,10 @@ from unet_seg.service.schemas import (
     PredictionResponse,
 )
 
+# An uncompressed 256x256 RGB slice is about 0.2 MB, so this leaves plenty of
+# room for a valid upload.
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -108,6 +112,7 @@ def health(request: Request):
     "/predict",
     response_model=PredictionResponse,
     responses={
+        413: {"model": ErrorResponse, "description": "Upload over 2 MB"},
         422: {"model": ErrorResponse, "description": "Input rejected"},
         503: {"model": ErrorResponse},
     },
@@ -136,7 +141,14 @@ def predict(
     if predictor is None:
         return JSONResponse(status_code=503, content={"detail": "model not loaded"})
 
-    payload = file.file.read()
+    # One byte past the limit is enough to know the upload is too large. This
+    # limits memory in this handler only: Starlette has already received the
+    # request by now, and may have written the whole upload to a temp file.
+    payload = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(payload) > MAX_UPLOAD_BYTES:
+        detail = f"file is larger than the {MAX_UPLOAD_BYTES} byte limit"
+        request.state.log_extra.update({"bytes": file.size, "rejected": detail})
+        return JSONResponse(status_code=413, content={"detail": detail})
     try:
         # Straight into the shared training preprocessing -- see
         # data.preprocess_flair. Every rejection below is that contract talking.
