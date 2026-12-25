@@ -158,8 +158,8 @@ slices; its 50% is two slices and should not be read as a patient-level finding.
 `TCGA_DU_5872_19950223` at 21 slices and `TCGA_FG_A60K_20040224` at 24 are the
 two that carry real weight.
 
-Note that `TCGA_DU_7013_19860523` — the patient in the README's example figure —
-is on this list. That figure is a genuine mid-range success; the same scan also
+Note that `TCGA_DU_7013_19860523` — the patient in the v0.1 README's example —
+is on this list. That example is a genuine mid-range success; the same scan also
 contains five complete misses of lesions over 1000 px.
 
 ## Position within the scan: a confound, not a finding
@@ -184,20 +184,19 @@ comparison, which 248 slices will not support.
 Selected by rule — the complete misses nearest the 25th, 50th and 75th
 percentile of missed-lesion size — rather than by eye.
 
-![Four panels for a missed 228 px lesion: FLAIR input, ground truth, an empty
-prediction, and an error map showing the whole lesion as
-missed.](figures/val-complete-miss-small.png)
+The figure for this 228 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 A 228 px lesion in the cortical ribbon (p25 of missed size). Thin, peripheral,
 and low-contrast against adjacent grey matter.
 
-![Four panels for a missed 573 px lesion, prediction
-empty.](figures/val-complete-miss-median.png)
+The figure for this 573 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 573 px, the median missed lesion.
 
-![Four panels for a missed 1151 px lesion, prediction
-empty.](figures/val-complete-miss-large.png)
+The figure for this 1151 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 1151 px (p75) — large, and the FLAIR hyperintensity is visibly faint. This is
 the expensive category: nothing about the size makes it hard, but the contrast

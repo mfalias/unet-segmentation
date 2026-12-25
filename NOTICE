@@ -14,13 +14,23 @@ by it and carry different terms.
 Dataset
     "Brain MRI segmentation" (LGG MRI Segmentation), published on Kaggle by
     Mateusz Buda, licensed CC BY-NC-SA 4.0. The manual FLAIR abnormality masks
-    are the work of the dataset author. This repository does not redistribute
-    the dataset; it must be obtained from its source under that license.
+    are the work of the dataset author. This repository does not include the
+    dataset, and its current files hold no images from it; the dataset must be
+    obtained from its source under that license. Earlier commits still contain
+    example figures.
 
     Buda, M., Saha, A., & Mazurowski, M. A. (2019). Association of genomic
     subtypes of lower-grade gliomas with shape features automatically extracted
     by a deep learning algorithm. Computers in Biology and Medicine, 109,
     218-225.
+
+Per-slice results and patient split
+    docs/val-slice-records.csv, docs/val-slice-records-v2.csv and
+    models/split_v2.json are derived from the dataset above and use its
+    de-identified patient codes. They are licensed CC BY-NC-SA 4.0, not under
+    the Apache License. Credit: Mateusz Buda for the dataset and masks, and
+    TCGA-LGG / TCIA for the underlying imaging. The codes also appear in the
+    documentation, code and tests.
 
 Underlying imaging
     The Cancer Genome Atlas Low Grade Glioma Collection (TCGA-LGG), hosted by
@@ -46,9 +56,9 @@ Underlying imaging
         http://cancergenome.nih.gov/
 
 Trained weights
-    The release asset `weights-v0.1` (unet_full.pt) is a derivative of the
-    dataset above and is licensed CC BY-NC-SA 4.0. Not available for
-    commercial use.
+    The release assets `weights-v0.1` (unet_full.pt) and `weights-v0.2`
+    (unet_v2.pt) are derivatives of the dataset above and are licensed
+    CC BY-NC-SA 4.0. Not available for commercial use.
 
 Reference model
     The dataset author also publishes a pretrained model via torch.hub

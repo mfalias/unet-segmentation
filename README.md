@@ -71,9 +71,15 @@ The underlying imaging is the **TCGA-LGG** collection from
 **[The Cancer Imaging Archive (TCIA)](https://www.cancerimagingarchive.net/collection/tcga-lgg/)**.
 As of January 2022, TCIA holds brain collections under the NIH Controlled Data
 Access Policy rather than a Creative Commons licence, because head imaging can
-be used to reconstruct a face. **No imaging data is redistributed by this
-repository** — `data/` is gitignored and must be fetched from Kaggle by each
-user under that dataset's terms.
+be used to reconstruct a face. **The current files hold no imaging data** —
+`data/` is gitignored and must be fetched from Kaggle by each user under that
+dataset's terms.
+
+The repository does include results derived from the dataset: per-slice results
+in `docs/val-slice-records.csv` and `docs/val-slice-records-v2.csv`, and the
+patient split in `models/split_v2.json`. They use the dataset's de-identified
+patient codes, which also appear in the docs, code and tests. Earlier commits
+still contain example figures that show MRI slices.
 
 ### Required citations
 
@@ -121,7 +127,8 @@ his result, not one reproduced here.
 |---|---|
 | **Code** (`src/`, `tests/`, `Dockerfile`) | Apache-2.0 — see [`LICENSE`](LICENSE) |
 | **Trained weights** (`weights-v0.2`) | **CC BY-NC-SA 4.0**, inherited from the training data. **Not available for commercial use.** |
-| **Dataset** | Not redistributed. Fetch from Kaggle under CC BY-NC-SA 4.0. |
+| **Per-slice results and patient split** (`docs/val-slice-records.csv`, `docs/val-slice-records-v2.csv`, `models/split_v2.json`) | **CC BY-NC-SA 4.0**, not Apache-2.0. Derived from the dataset, with its de-identified patient codes. Credit: Mateusz Buda and TCGA-LGG/TCIA. |
+| **Dataset** | Not included. The current files hold no images from it; earlier commits still contain example figures. Fetch from Kaggle under CC BY-NC-SA 4.0. |
 
 The code licence does not and cannot extend to the weights: they are a
 derivative of a ShareAlike-licensed dataset owned by someone else. Whether
@@ -248,10 +255,8 @@ itself proof the model changed.
 
 ### What a typical prediction looks like
 
-![Four panels for one held-out v0.2 validation slice: the FLAIR input, the
-ground truth mask, the model's prediction, and an error map colouring true
-positives green, missed pixels magenta and false positives
-cyan.](docs/figures/v2/val-prediction-example.png)
+The figure for this slice is not published, because it shows a patient scan;
+`--figures` makes it locally from the dataset and the weights.
 
 `TCGA_DU_6400_19830518` slice 31, from a **held-out validation patient** — Dice
 0.8559 at threshold 0.5, against 1,428 true-positive, 62 missed and 419
@@ -259,17 +264,16 @@ false-positive pixels.
 
 **This slice was not chosen for looking good.** Of the 192 tumour-bearing v0.2
 validation slices, its per-slice Dice (0.8559) and lesion area (1,490 px) both
-sit almost exactly on that population's medians — 0.8429 and 1,518 px. The error
-map is the point: the model recovers the lesion almost whole and errs by
-over-calling along the medial margin — the characteristic shape of v0.2's errors
-rather than an unlucky case.
+sit almost exactly on that population's medians — 0.8429 and 1,518 px. The model
+recovers the lesion almost whole and errs by over-calling along the medial
+margin — the characteristic shape of v0.2's errors rather than an unlucky case.
 
 One slice is an illustration, not evidence, and a *median* slice hides the
 spread: 8.3% of tumour-bearing slices still score exactly 0.000 and 62.5% score
-above 0.8. Read the panels as "what a mid-range success looks like", not as
+above 0.8. Read this slice as "what a mid-range success looks like", not as
 typical performance. The figure is generated, not hand-made — `python -m
-unet_seg.failure_analysis --variant v2 --figures` re-renders it and picks the
-slice by that median rule rather than by eye.
+unet_seg.failure_analysis --variant v2 --figures` renders it and picks the slice
+by that median rule rather than by eye.
 
 **Caveats, in the order they matter:**
 
@@ -453,8 +457,8 @@ configs/        training/inference config
 data/           gitignored — see fetch instructions above
 models/         gitignored — weights, fetched from a release asset
 tests/          pytest
-docs/           EDA notes, figures (v0.1 + v2/), failure-modes-v0.1.md and
-                -v0.2.md, per-slice val records (v0.1 + v2)
+docs/           failure-modes-v0.1.md and -v0.2.md, per-slice val records
+                (v0.1 + v2); figures/ is gitignored, made by --figures
 Dockerfile      inference service image (CPU-only torch)
 ```
 
@@ -465,13 +469,20 @@ without standing up a server, and `app.py` is a thin HTTP adapter over it.
 ## License
 
 **Code: [Apache-2.0](LICENSE).** Covers `src/`, `tests/`, `Dockerfile` and the
-committed configuration and documentation.
+committed configuration and documentation, except the three data files below.
+
+**Per-slice results and patient split: CC BY-NC-SA 4.0**, not Apache-2.0 —
+`docs/val-slice-records.csv`, `docs/val-slice-records-v2.csv` and
+`models/split_v2.json`. They are derived from the dataset and use its
+de-identified patient codes. Credit: Mateusz Buda for the dataset and masks, and
+TCGA-LGG/TCIA for the imaging.
 
 **Trained weights (`weights-v0.2`): CC BY-NC-SA 4.0** — inherited from the
 training data, **not available for commercial use**. The Apache licence does not
 extend to them.
 
-**Dataset: not redistributed.** Fetch from Kaggle under CC BY-NC-SA 4.0.
+**Dataset: not included.** The current files hold no images from it; earlier
+commits still contain example figures. Fetch from Kaggle under CC BY-NC-SA 4.0.
 
 Full statement and required citations in
 [Data provenance and attribution](#data-provenance-and-attribution) and

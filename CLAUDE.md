@@ -93,3 +93,6 @@ The discipline that cost the real debugging.
   from its training data. Re-check the example patient's split membership on every
   version bump: the v0.1 example patient landed in v0.2's training set and the figure had
   to be regenerated.
+  *2026-12-25: the README no longer publishes a figure. This rule now covers the
+  example slice whose numbers it quotes. Figures made by `--figures` are never
+  committed.*

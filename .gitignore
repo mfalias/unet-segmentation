@@ -5,6 +5,9 @@ models/
 *.pth
 *.ckpt
 
+# Example figures show patient scans. `--figures` writes them here; never commit.
+docs/figures/
+
 # Kaggle credentials — must never enter a public repo
 kaggle.json
 .kaggle/

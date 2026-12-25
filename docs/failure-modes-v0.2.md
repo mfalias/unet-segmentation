@@ -174,27 +174,28 @@ Selected by rule, not by eye — the representative slice is the one nearest the
 joint median of per-slice Dice and lesion area; the miss examples are the
 complete misses nearest the 25th/50th/75th percentile of missed-lesion size.
 
-![Four panels for one held-out v0.2 validation slice: FLAIR input, ground truth,
-prediction, and an error map colouring true positives green, missed pixels
-magenta and false positives cyan.](figures/v2/val-prediction-example.png)
+The figure for this slice is not published, because it shows a patient scan;
+`--figures` makes it locally from the dataset and the weights.
 
 `TCGA_DU_6400_19830518` slice 31 — Dice 0.8559 at threshold 0.5, against 1,428
 true-positive, 62 missed and 419 false-positive pixels. Its per-slice Dice and
 lesion area (1,490 px) sit almost exactly on this split's medians (0.8429 /
-1,518 px). The error map is the point: the lesion is recovered almost whole, and
-the visible error is over-call along the medial margin — the FP-heavy signature
-this split shows in aggregate, not the missed-lesion failure that characterised
-v0.1.
+1,518 px). The lesion is recovered almost whole, and the error is over-call
+along the medial margin — the FP-heavy signature this split shows in aggregate,
+not the missed-lesion failure that characterised v0.1.
 
-![A missed 196 px lesion, prediction empty.](figures/v2/val-complete-miss-small.png)
+The figure for this 196 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 `TCGA_DU_5854` slice 31 — 196 px (p25 of missed size), thin and peripheral.
 
-![A missed 382 px lesion, prediction empty.](figures/v2/val-complete-miss-median.png)
+The figure for this 382 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 `TCGA_DU_5854` slice 30 — 382 px, the median missed lesion.
 
-![A missed 760 px lesion, prediction empty.](figures/v2/val-complete-miss-large.png)
+The figure for this 760 px miss is not published, because it shows a patient
+scan; `--figures` makes it locally from the dataset and the weights.
 
 `TCGA_DU_5852` slice 18 — 760 px (p75). Larger, but faint on FLAIR; the model
 stays silent rather than producing a partial mask, the same expensive category

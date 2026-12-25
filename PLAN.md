@@ -121,6 +121,10 @@ can be re-derived without the dataset or the checkpoint. Produced by
 `src/unet_seg/failure_analysis.py`, which gates on reproducing 0.7906/0.6537
 before it will report anything — it did, exactly, on a fresh inference pass.
 
+*2026-12-25: the figures are no longer published, because they show patient
+scans. `--figures` makes them locally from the dataset and the weights. The text
+above is not edited.*
+
 **The model's weakness is detection, not delineation.** Conditional on finding a
 lesion at all it segments it at roughly the reference oracle's level:
 
@@ -276,6 +280,9 @@ One consequence for the figure: `TCGA_DU_7013` — the patient in v0.1's README
 example — is in v0.2's *training* set, so that figure was a training-set example
 for the shipped model. The README figure was regenerated from a v0.2 val patient
 (`TCGA_DU_6400` slice 31) by the same median rule.
+
+*2026-12-25: the README no longer shows a figure. It keeps the slice's numbers.
+The text above is not edited.*
 
 Not touched here: the `weights-v0.2` release is held; the canonical CV-claims
 registry is updated separately, not from this repo.
