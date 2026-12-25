@@ -56,6 +56,10 @@ no edits.
 Not verified: the x86_64 build. Wheel availability for `manylinux_2_28_x86_64`
 was confirmed by dependency resolution, but only arm64 was actually built.
 
+Rechecked on 2026-12-25 with Pillow 13.0.0: the image is 1.38 GB on disk /
+287 MB compressed, the container reports `healthy`, and `/health` answers. The
+other figures in this section are from the earlier image.
+
 ## The problem that had to be solved
 
 Two *separate* imbalances, which is why one fix was not enough:

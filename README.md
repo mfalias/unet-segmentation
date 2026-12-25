@@ -322,8 +322,10 @@ weights answered a request.
 
 ```bash
 docker build -t unet-seg .
-docker run --rm -p 8000:8000 -v "$(pwd)/models:/app/models:ro" unet-seg
+docker run --rm -p 127.0.0.1:8000:8000 -v "$(pwd)/models:/app/models:ro" unet-seg
 ```
+
+The service has no login, so this publishes the port on your own machine only.
 
 The weights are mounted rather than baked in, so a new checkpoint does not need
 a new image.
@@ -334,6 +336,10 @@ a new image.
 CPU-only. The container reports `healthy`, runs as non-root uid 10001, reads the
 bind mount read-only, and served a held-out validation slice at ~155 ms
 inference. Its prediction is pixel-identical to the same slice run on the host.
+
+Rechecked on 2026-12-25 with Pillow 13.0.0: the image is 1.38 GB on disk /
+287 MB compressed, the container reports `healthy`, and `/health` answers.
+Everything else above is from the earlier image.
 
 The whole path above was exercised end to end from an empty directory: fetch the
 release asset, `docker run` against it, get a prediction. The checkpoint hash at

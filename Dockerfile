@@ -8,7 +8,9 @@
 # hash as its model version, so which weights are loaded is always visible at
 # /health rather than implied by the image tag.
 
-FROM python:3.13-slim
+# Pinned by digest, so every build starts from the same base image. Security
+# fixes to the base arrive only when this digest is updated. Read 2026-12-25.
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 # Dependencies first, as their own layer: they change far less often than the
 # source, so editing a .py file does not re-download torch.
