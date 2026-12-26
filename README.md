@@ -126,7 +126,7 @@ his result, not one reproduced here.
 | | |
 |---|---|
 | **Code** (`src/`, `tests/`, `Dockerfile`) | Apache-2.0 — see [`LICENSE`](LICENSE) |
-| **Trained weights** (`weights-v0.2`) | **CC BY-NC-SA 4.0**, inherited from the training data. **Not available for commercial use.** |
+| **Trained weights** (`weights-v0.1`, `weights-v0.2`) | **CC BY-NC-SA 4.0**, inherited from the training data. **Not available for commercial use.** |
 | **Per-slice results and patient split** (`docs/val-slice-records.csv`, `docs/val-slice-records-v2.csv`, `models/split_v2.json`) | **CC BY-NC-SA 4.0**, not Apache-2.0. Derived from the dataset, with its de-identified patient codes. Credit: Mateusz Buda and TCGA-LGG/TCIA. |
 | **Dataset** | Not included. The current files hold no images from it; earlier commits still contain example figures. Fetch from Kaggle under CC BY-NC-SA 4.0. |
 
@@ -477,9 +477,9 @@ committed configuration and documentation, except the three data files below.
 de-identified patient codes. Credit: Mateusz Buda for the dataset and masks, and
 TCGA-LGG/TCIA for the imaging.
 
-**Trained weights (`weights-v0.2`): CC BY-NC-SA 4.0** — inherited from the
-training data, **not available for commercial use**. The Apache licence does not
-extend to them.
+**Trained weights (`weights-v0.1` and `weights-v0.2`): CC BY-NC-SA 4.0** —
+inherited from the training data, **not available for commercial use**. The
+Apache licence does not extend to them.
 
 **Dataset: not included.** The current files hold no images from it; earlier
 commits still contain example figures. Fetch from Kaggle under CC BY-NC-SA 4.0.
