@@ -11,17 +11,23 @@ training loop, loss, metrics, inference service and container -- is original
 work written from the published architecture, not adapted from an existing
 implementation.
 
-It does NOT apply to either of the following.
+It does NOT apply to any of the following.
 
-  1. THE TRAINED MODEL WEIGHTS distributed as the release asset `weights-v0.1`
-     (unet_full.pt). Those weights are a derivative of the LGG brain-MRI
-     dataset and are made available under Creative Commons
+  1. THE TRAINED MODEL WEIGHTS distributed as the release assets
+     `weights-v0.1` (unet_full.pt) and `weights-v0.2` (unet_v2.pt). Those
+     weights are derivatives of the LGG brain-MRI dataset and are made
+     available under Creative Commons
      Attribution-NonCommercial-ShareAlike 4.0 International
      (CC BY-NC-SA 4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/).
      THEY MAY NOT BE USED COMMERCIALLY.
 
-  2. THE DATASET, which this repository does not redistribute at all. It must
-     be obtained from its original source under CC BY-NC-SA 4.0.
+  2. THE DATASET, which this repository does not include. The current files
+     hold no images from it; earlier commits still contain example figures.
+     It must be obtained from its original source under CC BY-NC-SA 4.0.
+
+  3. THE PER-SLICE RESULTS AND PATIENT SPLIT in docs/val-slice-records.csv,
+     docs/val-slice-records-v2.csv and models/split_v2.json. They are derived
+     from the dataset and are licensed CC BY-NC-SA 4.0. See NOTICE for credit.
 
 Applying the Apache License to the source code does not, and cannot, relicense
 the weights or the data: they derive from ShareAlike-licensed material owned by
